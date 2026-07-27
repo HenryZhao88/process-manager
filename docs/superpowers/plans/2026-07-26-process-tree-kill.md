@@ -106,6 +106,7 @@ typedef struct {
     uint64_t cpu_ns;
     uint64_t resident_bytes;
     uint32_t thread_count;
+    uint32_t task_info_ok;   /* 1 if cpu/memory/threads are valid; 0 if PROC_PIDTASKINFO was denied (e.g. EPERM on another user's process) */
     char    name[256];
     char    path[1024];
 } pm_proc_t;
@@ -152,7 +153,6 @@ int pm_proc_info(pid_t pid, pm_proc_t *out) {
     out->status = bsd.pbi_status;
     out->start_sec = bsd.pbi_start_tvsec;
     out->start_usec = bsd.pbi_start_tvusec;
-    out->thread_count = 0;
     strncpy(out->name, bsd.pbi_name[0] ? bsd.pbi_name : bsd.pbi_comm, sizeof(out->name) - 1);
 
     struct proc_taskinfo task;
@@ -160,6 +160,9 @@ int pm_proc_info(pid_t pid, pm_proc_t *out) {
         out->cpu_ns = task.pti_total_user + task.pti_total_system;
         out->resident_bytes = task.pti_resident_size;
         out->thread_count = task.pti_threadnum;
+        out->task_info_ok = 1;
+    } else {
+        out->task_info_ok = 0; /* another user's process, or it exited: stats unavailable */
     }
 
     char pathbuf[PROC_PIDPATHINFO_MAXSIZE];
@@ -201,7 +204,7 @@ git commit -m "feat: ProcessCore package + libproc C bridge"
 - Test: `ProcessCore/Tests/ProcessCoreTests/FixtureSourceTests.swift`
 
 **Interfaces:**
-- Produces: `struct ProcSnapshot: Sendable, Equatable { let pid: Int32; let ppid: Int32; let uid: UInt32; let name: String; let path: String; let cpuNanos: UInt64; let residentBytes: UInt64; let threadCount: UInt32; let status: UInt32; let startTime: TimeInterval }`
+- Produces: `struct ProcSnapshot: Sendable, Equatable { let pid: Int32; let ppid: Int32; let uid: UInt32; let name: String; let path: String; let cpuNanos: UInt64; let residentBytes: UInt64; let threadCount: UInt32; let status: UInt32; let startTime: TimeInterval; let taskInfoValid: Bool }` (`taskInfoValid` defaults to `true` in the initializer so fixtures need not pass it)
 - Produces: `struct ProcID: Hashable, Sendable { let pid: Int32; let startTime: TimeInterval }` and `var ProcSnapshot.id: ProcID`
 - Produces: `protocol ProcessSource: Sendable { func sample() throws -> [ProcSnapshot] }`
 - Produces: `struct FixtureSource: ProcessSource { var snapshots: [ProcSnapshot]; func sample() -> [ProcSnapshot] }`
@@ -252,13 +255,15 @@ public struct ProcSnapshot: Sendable, Equatable {
     public let threadCount: UInt32
     public let status: UInt32
     public let startTime: TimeInterval
+    public let taskInfoValid: Bool
 
     public init(pid: Int32, ppid: Int32, uid: UInt32, name: String, path: String,
                 cpuNanos: UInt64, residentBytes: UInt64, threadCount: UInt32,
-                status: UInt32, startTime: TimeInterval) {
+                status: UInt32, startTime: TimeInterval, taskInfoValid: Bool = true) {
         self.pid = pid; self.ppid = ppid; self.uid = uid; self.name = name
         self.path = path; self.cpuNanos = cpuNanos; self.residentBytes = residentBytes
         self.threadCount = threadCount; self.status = status; self.startTime = startTime
+        self.taskInfoValid = taskInfoValid
     }
 
     public var id: ProcID { ProcID(pid: pid, startTime: startTime) }
@@ -366,7 +371,8 @@ public struct LibprocSource: ProcessSource {
             result.append(ProcSnapshot(
                 pid: info.pid, ppid: info.ppid, uid: info.uid, name: name, path: path,
                 cpuNanos: info.cpu_ns, residentBytes: info.resident_bytes,
-                threadCount: info.thread_count, status: info.status, startTime: start))
+                threadCount: info.thread_count, status: info.status, startTime: start,
+                taskInfoValid: info.task_info_ok == 1))
         }
         return result
     }
@@ -915,8 +921,10 @@ struct ProcessRow: View {
             Text("\(node.snapshot.pid)").frame(width: 64, alignment: .trailing)
                 .foregroundStyle(.secondary)
             Text(node.snapshot.name).frame(maxWidth: .infinity, alignment: .leading)
-            Text(String(format: "%.1f%%", cpu)).frame(width: 64, alignment: .trailing)
-            Text(memoryString(node.snapshot.residentBytes)).frame(width: 90, alignment: .trailing)
+            Text(node.snapshot.taskInfoValid ? String(format: "%.1f%%", cpu) : "—")
+                .frame(width: 64, alignment: .trailing)
+            Text(node.snapshot.taskInfoValid ? memoryString(node.snapshot.residentBytes) : "—")
+                .frame(width: 90, alignment: .trailing)
             Text(node.snapshot.uid == 0 ? "root" : "\(node.snapshot.uid)")
                 .frame(width: 60, alignment: .leading).foregroundStyle(.secondary)
         }
