@@ -18,17 +18,17 @@ struct ContentView: View {
     @State private var loop: SamplerLoop?
     @State private var query = ""
 
-    private var isRoot: Bool { geteuid() == 0 }
+    private var helperReady: Bool { KillCoordinator.helperReady }
 
     var body: some View {
         VStack(spacing: 0) {
-            // Privilege banner: green when running as root (full kill power),
-            // red hint to run the setuid install step otherwise.
+            // Privilege banner: green when the setuid-root helper is installed
+            // (full control), red hint to run the installer otherwise.
             HStack {
-                Circle().fill(isRoot ? .green : .red).frame(width: 8, height: 8)
-                Text(isRoot
-                     ? "Running as root — full process control"
-                     : "Not root — run scripts/install.sh, then launch from the Dock")
+                Circle().fill(helperReady ? .green : .red).frame(width: 8, height: 8)
+                Text(helperReady
+                     ? "Full control — root helper installed (can kill any process)"
+                     : "Limited — own processes only. Run ./scripts/install.sh for full control")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 TextField("Search name or PID", text: $query)

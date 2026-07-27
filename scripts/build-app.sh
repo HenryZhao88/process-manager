@@ -14,9 +14,12 @@ swift build -c release --package-path App
 
 echo "==> Assembling $APP …"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Helpers"
 cp "$BIN_SRC" "$APP/Contents/MacOS/ProcessManager"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
+
+echo "==> Compiling setuid helper (pmhelper)…"
+cc -O2 -Wall -o "$APP/Contents/Helpers/pmhelper" helper/pmhelper.c
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -38,7 +41,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-echo "==> Ad-hoc signing (Hardened Runtime off, for setuid compatibility)…"
+echo "==> Ad-hoc signing…"
+codesign --force --sign - --identifier com.processmanager.pmhelper "$APP/Contents/Helpers/pmhelper"
 codesign --force --sign - --identifier com.processmanager.app "$APP"
 
 echo "Built: $ROOT/$APP"
