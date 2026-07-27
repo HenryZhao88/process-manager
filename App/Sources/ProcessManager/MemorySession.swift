@@ -19,6 +19,7 @@ public final class MemorySession {
     public var op: ScanOp = .exact
 
     private var client: MemoryClient?
+    private var busy = false
     public init() {}
 
     public func attach(pid: Int32, name: String, makeClient: (Int32) throws -> MemoryClient) {
@@ -34,50 +35,70 @@ public final class MemorySession {
                 : "Attach failed: \(error)"
         }
     }
-    public func firstScan(value: String) async {
+    private func reloadPage(offset: Int) async {
         guard let client else { return }
+        let page = await Task.detached { (try? client.results(offset: offset, limit: 200)) ?? [] }.value
+        resultPage = page
+    }
+    public func loadPage(offset: Int) async {
+        guard !busy else { return }
+        busy = true
+        await reloadPage(offset: offset)
+        busy = false
+    }
+    public func firstScan(value: String) async {
+        guard let client, !busy else { return }
+        busy = true
         status = .scanning
         let vt = valueType
+        let lim = limitEnabled ? limit : 0
         let result: Result<(count: Int, capped: Bool), Error> =
-            await Task.detached { do { return .success(try client.firstScan(type: vt, value: value)) }
+            await Task.detached { do { return .success(try client.firstScan(type: vt, value: value, limit: lim)) }
                                   catch { return .failure(error) } }.value
         switch result {
         case .success(let r): resultCount = r.count; capped = r.capped; status = .attached; errorMessage = nil
         case .failure(let e): status = .attached; errorMessage = "\(e)"
         }
-        await loadPage(offset: 0)
+        await reloadPage(offset: 0)
+        busy = false
     }
     public func nextScan(value: String?) async {
-        guard let client else { return }
+        guard let client, !busy else { return }
+        busy = true
         status = .scanning
-        let op = self.op
+        let op = self.op; let v = value
         let result: Result<Int, Error> =
-            await Task.detached { do { return .success(try client.nextScan(op: op, value: value)) }
+            await Task.detached { do { return .success(try client.nextScan(op: op, value: v)) }
                                   catch { return .failure(error) } }.value
         switch result {
-        case .success(let count): resultCount = count; status = .attached; errorMessage = nil
+        case .success(let n): resultCount = n; status = .attached; errorMessage = nil
         case .failure(let e): status = .attached; errorMessage = "\(e)"
         }
-        await loadPage(offset: 0)
-    }
-    public func loadPage(offset: Int) async {
-        guard let client else { return }
-        let page: [ScanResult] =
-            await Task.detached { (try? client.results(offset: offset, limit: 200)) ?? [] }.value
-        resultPage = page
+        await reloadPage(offset: 0)
+        busy = false
     }
     public func write(address: UInt64, value: String) async {
-        do { try client?.write(address: address, type: valueType, value: value); errorMessage = nil }
-        catch { errorMessage = "Write failed: \(error)" }
-        await loadPage(offset: 0)
+        guard let client, !busy else { return }
+        busy = true
+        let vt = valueType
+        let err: Error? = await Task.detached {
+            do { try client.write(address: address, type: vt, value: value); return nil }
+            catch { return error } }.value
+        errorMessage = err.map { "Write failed: \($0)" }
+        await reloadPage(offset: 0)
+        busy = false
     }
     public func toggleFreeze(address: UInt64, value: String) async {
-        guard let client else { return }
-        do {
-            if frozen[address] != nil { try client.unfreeze(address: address); frozen[address] = nil }
-            else { try client.freeze(address: address, type: valueType, value: value); frozen[address] = value }
-            errorMessage = nil
-        } catch { errorMessage = "Freeze toggle failed: \(error)" }
+        guard let client, !busy else { return }
+        busy = true
+        let vt = valueType; let isFrozen = frozen[address] != nil
+        let err: Error? = await Task.detached {
+            do { if isFrozen { try client.unfreeze(address: address) }
+                 else { try client.freeze(address: address, type: vt, value: value) }
+                 return nil } catch { return error } }.value
+        if let err { errorMessage = "Freeze toggle failed: \(err)" }
+        else { frozen[address] = isFrozen ? nil : value; errorMessage = nil }
+        busy = false
     }
     public func detach() {
         client?.close()

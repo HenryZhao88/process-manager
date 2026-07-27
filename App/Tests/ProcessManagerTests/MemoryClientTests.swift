@@ -49,4 +49,16 @@ final class MemoryClientTests: XCTestCase {
         let c = MemoryClient(channel: ch)
         XCTAssertThrowsError(try c.results(offset: 0, limit: 1))
     }
+    func testFirstScanWithLimitFormatsCommand() throws {
+        let ch = FakeChannel(); ch.toReturn = ["OK 5 CAPPED"]
+        let c = MemoryClient(channel: ch)
+        _ = try c.firstScan(type: .i32, value: "7", limit: 1000)
+        XCTAssertEqual(ch.sent.last, "scan first i32 7 1000")
+    }
+    func testFirstScanNoLimitOmitsIt() throws {
+        let ch = FakeChannel(); ch.toReturn = ["OK 5"]
+        let c = MemoryClient(channel: ch)
+        _ = try c.firstScan(type: .i32, value: "7")
+        XCTAssertEqual(ch.sent.last, "scan first i32 7")
+    }
 }

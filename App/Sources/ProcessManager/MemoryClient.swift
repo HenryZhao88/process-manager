@@ -9,8 +9,10 @@ public final class MemoryClient: Sendable {
         throw MemoryError.protocolError(line)
     }
 
-    public func firstScan(type: MemValueType, value: String) throws -> (count: Int, capped: Bool) {
-        try ch.send("scan first \(type.rawValue) \(value)")
+    public func firstScan(type: MemValueType, value: String, limit: Int = 0) throws -> (count: Int, capped: Bool) {
+        let cmd = limit > 0 ? "scan first \(type.rawValue) \(value) \(limit)"
+                            : "scan first \(type.rawValue) \(value)"
+        try ch.send(cmd)
         let rest = try expectOK(try ch.recvLine())
         let parts = rest.split(separator: " ")
         let count = Int(parts.first ?? "0") ?? 0

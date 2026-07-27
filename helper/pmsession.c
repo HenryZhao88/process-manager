@@ -135,9 +135,10 @@ void pm_unfreeze(pm_session *s, uint64_t addr){
     pthread_mutex_unlock(&s->flock);
 }
 int pm_handle_line(pm_session *s, const char *line, FILE *out){
-    char cmd[16]={0}, a[16]={0}, b[64]={0}, c[64]={0};
-    int nf = sscanf(line, "%15s %15s %63s %63s", cmd, a, b, c);
+    char cmd[16]={0}, a[16]={0}, b[64]={0}, c[64]={0}, d[32]={0};
+    int nf = sscanf(line, "%15s %15s %63s %63s %31s", cmd, a, b, c, d);
     if(nf<1){ fprintf(out,"ERR parse\n"); return 0; }
+    size_t limit = (nf>=5) ? strtoul(d,0,10) : 0;
 
     if(!strcmp(cmd,"quit")) return 1;
 
@@ -148,11 +149,11 @@ int pm_handle_line(pm_session *s, const char *line, FILE *out){
             if(pm_type_size(t)==0){
                 unsigned char pat[256]; size_t patlen=0;
                 if(pm_parse_bytes(t,c,pat,sizeof pat,&patlen)!=0){ fprintf(out,"ERR value\n"); return 0; }
-                int capped=0; size_t n=pm_scan_first_bytes(s,t,pat,patlen,0,&capped);
+                int capped=0; size_t n=pm_scan_first_bytes(s,t,pat,patlen,limit,&capped);
                 fprintf(out,"OK %zu%s\n", n, capped?" CAPPED":""); return 0;
             }
             uint64_t target; if(pm_parse_number(t,c,&target)!=0){ fprintf(out,"ERR value\n"); return 0; }
-            int capped=0; size_t n=pm_scan_first(s,t,target,0,&capped);
+            int capped=0; size_t n=pm_scan_first(s,t,target,limit,&capped);
             fprintf(out,"OK %zu%s\n", n, capped?" CAPPED":""); return 0;
         } else if(!strcmp(a,"next")){
             pm_op op; if(pm_parse_op(b,&op)!=0){ fprintf(out,"ERR op\n"); return 0; }

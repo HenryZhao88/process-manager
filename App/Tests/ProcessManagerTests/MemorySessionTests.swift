@@ -36,4 +36,13 @@ final class MemorySessionTests: XCTestCase {
         XCTAssertNil(s.frozen[0x1000])
         XCTAssertNotNil(s.errorMessage)
     }
+    func testFirstScanSendsLimitWhenEnabled() async {
+        let ch = FakeChannel(); ch.toReturn = ["OK 5 CAPPED", "RES 0"]
+        let s = MemorySession()
+        s.attach(pid: 1, name: "x") { _ in MemoryClient(channel: ch) }
+        s.valueType = .i32; s.limitEnabled = true; s.limit = 1000
+        await s.firstScan(value: "7")
+        XCTAssertEqual(ch.sent.first { $0.hasPrefix("scan first") }, "scan first i32 7 1000")
+        XCTAssertTrue(s.capped)
+    }
 }

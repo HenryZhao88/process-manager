@@ -39,6 +39,7 @@ struct MemorySidebar: View {
             HStack {
                 TextField("Value", text: $value)
                 Button("First Scan") { Task { await session.firstScan(value: value) } }
+                    .disabled(session.status == .scanning)
             }
 
             Divider()
@@ -51,7 +52,7 @@ struct MemorySidebar: View {
                 }
             }
             Button("Next Scan") { Task { await session.nextScan(value: session.op == .exact ? value : nil) } }
-                .disabled(!session.valueType.isNumeric && (session.op == .increased || session.op == .decreased))
+                .disabled(session.status == .scanning || (!session.valueType.isNumeric && (session.op == .increased || session.op == .decreased)))
 
             Divider()
 
