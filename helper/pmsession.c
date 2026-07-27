@@ -186,8 +186,16 @@ int pm_handle_line(pm_session *s, const char *line, FILE *out){
             unsigned char pat[256]; size_t patlen=0;
             if(pm_parse_bytes(t,c,pat,sizeof pat,&patlen)!=0){ fprintf(out,"ERR value\n"); return 0; }
             if(pm_write(s->task, addr, pat, patlen)!=0){ fprintf(out,"ERR write\n"); return 0; }
-            uint64_t h = pm_hash_bytes(pat, patlen);
-            for(size_t i=0;i<s->n;i++) if(s->cands[i].addr==addr) s->cands[i].last=h;
+            // Resync: pm_scan_next always re-reads s->patlen bytes (the ORIGINAL scan
+            // pattern length), not the just-written length. If they differ, hashing the
+            // written buffer would desync from what the next narrow re-reads, silently
+            // dropping this candidate on the next changed/unchanged pass. Re-read patlen
+            // bytes from the address and hash those instead.
+            for(size_t i=0;i<s->n;i++) if(s->cands[i].addr==addr){
+                unsigned char cur[sizeof s->pat];
+                if(s->patlen<=sizeof cur && pm_read(s->task, addr, cur, s->patlen)==0)
+                    s->cands[i].last = pm_hash_bytes(cur, s->patlen);
+            }
             fprintf(out,"OK\n"); return 0;
         }
         uint64_t bits; if(pm_parse_number(t,c,&bits)!=0){ fprintf(out,"ERR value\n"); return 0; }

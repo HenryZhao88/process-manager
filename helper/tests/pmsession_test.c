@@ -74,6 +74,27 @@ int main(void){
     assert(strncmp(buf,"OK",2)==0);
     assert(strbuf[0]=='y' && strbuf[1]=='o');
 
+    // --- write with a DIFFERENT length than the scan pattern must not desync
+    // the candidate's stored hash from what 'scan next' re-reads (s->patlen). ---
+    static volatile char sbuf[32] = "abcd"; // comfortably larger than "abcd" (4) and "xy" (2)
+    rewind(out); memset(buf,0,sizeof buf);
+    pm_handle_line(&s, "scan first str abcd", out); fflush(out); // patlen becomes 4
+    assert(strncmp(buf,"OK ",3)==0);
+    int bfound=0; for(size_t i=0;i<s.n;i++){ if(s.cands[i].addr==(uint64_t)&sbuf[0]) bfound=1; }
+    assert(bfound);
+
+    char bw[160]; snprintf(bw,sizeof bw,"write 0x%llx str xy",(unsigned long long)(uint64_t)&sbuf[0]); // 2 bytes, shorter than patlen 4
+    rewind(out); memset(buf,0,sizeof buf);
+    pm_handle_line(&s, bw, out); fflush(out);
+    assert(strncmp(buf,"OK",2)==0);
+    assert(sbuf[0]=='x' && sbuf[1]=='y');
+
+    rewind(out); memset(buf,0,sizeof buf);
+    pm_handle_line(&s, "scan next unchanged", out); fflush(out); // re-reads 4 bytes ("xy\0d" now vs the resynced hash)
+    assert(strncmp(buf,"OK ",3)==0);
+    bfound=0; for(size_t i=0;i<s.n;i++){ if(s.cands[i].addr==(uint64_t)&sbuf[0]) bfound=1; }
+    assert(bfound); // fails pre-fix: stored hash was over the 2-byte write, re-read hash is over 4 bytes -> mismatch -> dropped
+
     fclose(out);
     printf("pmsession_test OK\n");
     return 0;

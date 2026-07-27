@@ -83,7 +83,7 @@ int pm_parse_bytes(pm_type t, const char *s, unsigned char *out, size_t cap, siz
     return -1;
 }
 uint64_t pm_hash_bytes(const unsigned char *p, size_t len){
-    uint64_t h=1469598103934665603ULL; for(size_t i=0;i<len;i++){ h^=p[i]; h*=1099511628211ULL; } return h;
+    uint64_t h=14695981039346656037ULL; for(size_t i=0;i<len;i++){ h^=p[i]; h*=1099511628211ULL; } return h;
 }
 void pm_scan_buffer_bytes(const unsigned char *buf, size_t len, const unsigned char *pat,
                           size_t patlen, pm_hit_bytes_cb cb, void *ctx){
