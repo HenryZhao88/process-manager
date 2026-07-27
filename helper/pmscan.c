@@ -20,14 +20,14 @@ int pm_parse_op(const char *s, pm_op *o){
     else if(!strcmp(s,"decreased"))*o=PM_DECREASED; else return -1; return 0;
 }
 int pm_parse_number(pm_type t, const char *s, uint64_t *bits){
-    *bits=0;
+    *bits=0; char *e=NULL;
     switch(t){
-        case PM_I8:{ long v=strtol(s,0,0); int8_t x=(int8_t)v; memcpy(bits,&x,1); return 0; }
-        case PM_I16:{ long v=strtol(s,0,0); int16_t x=(int16_t)v; memcpy(bits,&x,2); return 0; }
-        case PM_I32:{ long v=strtol(s,0,0); int32_t x=(int32_t)v; memcpy(bits,&x,4); return 0; }
-        case PM_I64:{ long long v=strtoll(s,0,0); int64_t x=(int64_t)v; memcpy(bits,&x,8); return 0; }
-        case PM_F32:{ float x=strtof(s,0); memcpy(bits,&x,4); return 0; }
-        case PM_F64:{ double x=strtod(s,0); memcpy(bits,&x,8); return 0; }
+        case PM_I8:{ long v=strtol(s,&e,0); if(e==s||*e) return -1; int8_t x=(int8_t)v; memcpy(bits,&x,1); return 0; }
+        case PM_I16:{ long v=strtol(s,&e,0); if(e==s||*e) return -1; int16_t x=(int16_t)v; memcpy(bits,&x,2); return 0; }
+        case PM_I32:{ long v=strtol(s,&e,0); if(e==s||*e) return -1; int32_t x=(int32_t)v; memcpy(bits,&x,4); return 0; }
+        case PM_I64:{ long long v=strtoll(s,&e,0); if(e==s||*e) return -1; int64_t x=(int64_t)v; memcpy(bits,&x,8); return 0; }
+        case PM_F32:{ float x=strtof(s,&e); if(e==s||*e) return -1; memcpy(bits,&x,4); return 0; }
+        case PM_F64:{ double x=strtod(s,&e); if(e==s||*e) return -1; memcpy(bits,&x,8); return 0; }
         default: return -1;
     }
 }
