@@ -185,6 +185,38 @@ next action to take.
 - ProcBridge is exercised only through `LibprocSource` in the integration test;
   unit tests use `FixtureSource`.
 
-## Open items deferred to later slices
+## Roadmap: later slices
+
 Performance graphs, network/disk inspection, handle/dylib lookup, launchd
-service management, run-as-user, raw memory read/write, stack traces.
+service management, run-as-user, stack traces — and the memory editor below.
+
+### Planned (high priority): Memory Editor / Scanner
+
+A Cheat-Engine-style attach-scan-edit workflow, treated as a headline future
+slice, not an afterthought. Intended workflow:
+
+1. **Attach** to a target process (acquire its Mach task port via
+   `task_for_pid`, routed through the root helper).
+2. **Enumerate regions** with `mach_vm_region` / `mach_vm_region_recurse` to map
+   readable/writable memory.
+3. **Scan** for a value the user knows (int8/16/32/64, float, double, string,
+   byte pattern) across writable regions via `mach_vm_read_overwrite`, producing
+   a candidate address list.
+4. **Narrow** by rescanning: keep only addresses whose value changed / stayed /
+   matches a new value (the iterative "next scan" that makes memory search
+   practical).
+5. **Edit** a resolved address with `mach_vm_write`, and optionally **freeze** it
+   (a timer that keeps re-writing the value).
+6. **Inspect** raw memory as a hex/value view around any address.
+
+**Privilege reality for this slice:**
+- `task_for_pid` on **own-user, non-hardened** processes works with the root
+  helper, **SIP on**.
+- Apple's own processes and **hardened-runtime** apps block `task_for_pid`
+  regardless of root; editing *their* memory requires **SIP off** (+ Reduced
+  Security). The UI must detect this and tell the user exactly why a target is
+  unattachable and what flipping SIP would change — no silent failure.
+
+The helper's XPC surface (established in Slice 1) is where the `task_for_pid`
+brokering and read/write RPCs will live, which is why that seam is designed
+generically now.
