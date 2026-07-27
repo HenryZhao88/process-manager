@@ -20,7 +20,14 @@ user-level.
 - Persistent, setuid-root memory backend: `pmhelper mem <pid>`.
 - **Value types:** int8, int16, int32, int64 (signed), float, double, string
   (UTF-8/ASCII), raw bytes (hex). User-selectable.
-- **First scan:** find all addresses in writable regions holding the value.
+- **First scan:** find **all** addresses in writable regions holding the value,
+  and keep every match (the candidate set is never lossily truncated, so
+  narrowing stays correct). The UI shows them through a virtualized/paged list —
+  it never renders millions of rows, but the full set is retained for narrowing.
+- **Optional "Limit result set" toggle (default OFF):** only to bound helper
+  memory on a pathological first scan (e.g. scanning for `0`). When ON, the first
+  scan stops collecting past a user-set cap and flags the set as capped, with a
+  clear warning that a cap can drop the real address. Default keeps everything.
 - **Next scan (narrowing):** exact, changed, unchanged, increased, decreased.
 - **Write** a new value to a resolved address.
 - **Freeze / unfreeze:** helper re-writes frozen addresses ~10×/sec.
@@ -82,7 +89,7 @@ user-level.
 #### Commands (text protocol)
 | Command | Response |
 |---|---|
-| `scan first <type> <value>` | `OK <count>` — first scan; builds candidate set |
+| `scan first <type> <value> [limit]` | `OK <count>` (all matches kept), or `OK <count> CAPPED` if the optional `limit` was hit |
 | `scan next <type> <op> [value]` | `OK <count>` — narrows candidates in place |
 | `results <offset> <limit>` | `RES <n>` then `n` lines `<hexaddr> <value>` |
 | `write <hexaddr> <type> <value>` | `OK` or `ERR write <reason>` |
@@ -100,8 +107,12 @@ user-level.
   `VM_PROT_WRITE` (or writable-via-`mach_vm_protect`). Read each region in
   chunks with `mach_vm_read_overwrite`; slide a window at the type's natural
   alignment comparing to the target; record matching addresses + their bits.
-  Cap total candidates (e.g. 5,000,000) to bound memory; if exceeded, stop and
-  return `OK <count> TRUNCATED` so the UI can prompt for a more specific value.
+  **Every** match is kept — the candidate array grows as needed (~16 bytes per
+  match: 8-byte address + 8-byte last value), so narrowing is always correct.
+  Only if the caller passed the optional `limit` (the UI's "Limit result set"
+  toggle) does it stop collecting past that count and append `CAPPED`. Default is
+  unbounded; the UI pages the display via `results` and never renders the whole
+  set.
 - **Next scan:** for each candidate, re-read the current value at its address;
   apply the op against stored `last` (or the new `value` for `exact`); keep or
   drop; update `last`. O(candidates), fast.
@@ -119,19 +130,23 @@ user-level.
   main thread.
 
 ### 3. `MemorySession` (`@MainActor @Observable`)
-- State: `attachedPID`, `processName`, `valueType`, `resultCount`, `truncated`,
-  `resultPage: [ScanResult]`, `frozen: [Address: FrozenValue]`, `status`
-  (idle/scanning/attached/error), `errorMessage`.
+- State: `attachedPID`, `processName`, `valueType`, `resultCount`, `capped`,
+  `limitEnabled`, `limit`, `resultPage: [ScanResult]`,
+  `frozen: [Address: FrozenValue]`, `status` (idle/scanning/attached/error),
+  `errorMessage`.
 - Methods mirror the client and update state for the UI. Owns the `MemoryClient`.
 
 ### 4. Sidebar UI (SwiftUI)
 - App gains a right sidebar via `HSplitView` / an overlay panel, width ~320,
   toggled by a toolbar button and the ⌘M key; closeable.
 - Sections: **Attach** (selected process name/pid, Attach/Detach, error banner),
-  **Scan** (type picker, value field, First Scan; op picker, Next Scan; result
-  count "1,234,567 → 42 → 3", truncated hint), **Results** (paged table: address
-  · current value; page controls), **Edit** (selected address: value field +
-  Write; Freeze toggle), **Frozen** (list of frozen addresses with unfreeze).
+  **Scan** (type picker, value field, First Scan; op picker, Next Scan; a "Limit
+  result set" toggle (default OFF) with an optional count; result count
+  "1,234,567 → 42 → 3", `CAPPED` warning shown only when the toggle capped a
+  scan), **Results** (virtualized/paged table: address · current value; page
+  controls — never renders the full set at once), **Edit** (selected address:
+  value field + Write; Freeze toggle), **Frozen** (list of frozen addresses with
+  unfreeze).
 - Attach uses the tree's selected PID from `ProcessStore.selected`.
 
 ## Data flow
@@ -151,7 +166,7 @@ select process in tree → click Attach (or ⌘M opens sidebar)
 |---|---|
 | `task_for_pid` denied | `MemoryError.attachFailed`; sidebar: "Protected process — requires disabling SIP." |
 | Helper missing / not setuid | Prompt to run `./scripts/install.sh` (same as kill). |
-| First scan exceeds candidate cap | Return truncated; UI: "Too many matches — narrow the value." |
+| Very large first-scan match set | Kept in full (narrowing stays correct); UI shows the count and pages the display. Only if "Limit result set" is ON does it cap and warn ("capped — may miss the target; narrow the value"). |
 | Write to unwritable region | `mach_vm_protect` to add write; if still fails, `ERR write` surfaced. |
 | Target process exits while attached | Reads fail; helper emits `ERR gone`; session detaches with a notice. |
 | Malformed protocol line | Client raises an error; never silently ignored. |
