@@ -23,4 +23,24 @@ final class ProcessStoreTests: XCTestCase {
         XCTAssertEqual(store.selected, ProcID(pid: 10, startTime: 0))
         XCTAssertEqual(store.state(for: ProcID(pid: 11, startTime: 0)), .new)
     }
+
+    func testFirstSampleHasNoNewFlash() {
+        let store = ProcessStore()
+        store.apply(previous: nil, current: [s(1, 0), s(10, 1)], interval: 1)
+        XCTAssertEqual(store.state(for: ProcID(pid: 1, startTime: 0)), .steady)
+        XCTAssertEqual(store.state(for: ProcID(pid: 10, startTime: 0)), .steady)
+    }
+
+    func testDyingNodeRetainedOneCycleThenDropped() {
+        let store = ProcessStore()
+        store.apply(previous: nil, current: [s(1, 0), s(10, 1)], interval: 1)
+        // pid 10 exits: it must still appear in the tree, marked .dying, for one refresh.
+        store.apply(previous: [s(1, 0), s(10, 1)], current: [s(1, 0)], interval: 1)
+        XCTAssertEqual(store.state(for: ProcID(pid: 10, startTime: 0)), .dying)
+        XCTAssertTrue(store.tree[0].children.map(\.snapshot.pid).contains(10),
+                      "dying node retained one cycle for the red flash")
+        // Next refresh: pid 10 gone from both snapshots -> dropped.
+        store.apply(previous: [s(1, 0)], current: [s(1, 0)], interval: 1)
+        XCTAssertFalse(store.tree[0].children.map(\.snapshot.pid).contains(10))
+    }
 }

@@ -2,7 +2,7 @@ import Foundation
 
 public enum KillSignal: Int32, Sendable { case term = 15, kill = 9 }
 
-public enum KillError: Error, Equatable {
+public enum KillError: Error, Equatable, Sendable {
     case permissionDenied, noSuchProcess, failed(Int32)
 }
 

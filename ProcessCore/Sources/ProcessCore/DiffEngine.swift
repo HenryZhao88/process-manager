@@ -9,8 +9,8 @@ public struct DiffEntry: Sendable {
 }
 
 public func diff(old: [ProcSnapshot], new: [ProcSnapshot], interval: TimeInterval) -> [ProcID: DiffEntry] {
-    let oldByID = Dictionary(uniqueKeysWithValues: old.map { ($0.id, $0) })
-    let newByID = Dictionary(uniqueKeysWithValues: new.map { ($0.id, $0) })
+    let oldByID = Dictionary(old.map { ($0.id, $0) }, uniquingKeysWith: { _, b in b })
+    let newByID = Dictionary(new.map { ($0.id, $0) }, uniquingKeysWith: { _, b in b })
     var out: [ProcID: DiffEntry] = [:]
 
     for (id, n) in newByID {

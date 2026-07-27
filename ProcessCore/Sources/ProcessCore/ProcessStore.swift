@@ -12,8 +12,15 @@ public final class ProcessStore {
     public init() {}
 
     public func apply(previous: [ProcSnapshot]?, current: [ProcSnapshot], interval: TimeInterval) {
-        tree = buildTree(current)
-        diffByID = diff(old: previous ?? [], new: current, interval: interval)
+        // First sample (previous == nil): baseline == current so nothing
+        // falsely flashes .new (or .dying) on launch.
+        let baseline = previous ?? current
+        diffByID = diff(old: baseline, new: current, interval: interval)
+        // Keep just-exited processes in the tree for ONE refresh so the UI can
+        // flash them red (.dying); they drop on the next cycle.
+        let currentIDs = Set(current.map(\.id))
+        let dying = baseline.filter { !currentIDs.contains($0.id) }
+        tree = buildTree(current + dying)
     }
 
     public func cpuPercent(for id: ProcID) -> Double { diffByID[id]?.cpuPercent ?? 0 }
