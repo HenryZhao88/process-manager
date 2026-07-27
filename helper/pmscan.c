@@ -73,3 +73,21 @@ void pm_scan_buffer(const unsigned char *buf, size_t len, pm_type t, uint64_t ta
         if(pm_match(t, PM_EXACT, cur, 0, target)) cb(off, cur, ctx);
     }
 }
+static int hexnib(char c){ if(c>='0'&&c<='9')return c-'0'; if(c>='a'&&c<='f')return c-'a'+10;
+    if(c>='A'&&c<='F')return c-'A'+10; return -1; }
+int pm_parse_bytes(pm_type t, const char *s, unsigned char *out, size_t cap, size_t *len){
+    if(t==PM_STR){ size_t n=strlen(s); if(n>cap) return -1; memcpy(out,s,n); *len=n; return 0; }
+    if(t==PM_BYTES){ size_t n=strlen(s); if(n%2) return -1; size_t b=n/2; if(b>cap) return -1;
+        for(size_t i=0;i<b;i++){ int hi=hexnib(s[2*i]),lo=hexnib(s[2*i+1]); if(hi<0||lo<0)return -1;
+            out[i]=(unsigned char)((hi<<4)|lo); } *len=b; return 0; }
+    return -1;
+}
+uint64_t pm_hash_bytes(const unsigned char *p, size_t len){
+    uint64_t h=1469598103934665603ULL; for(size_t i=0;i<len;i++){ h^=p[i]; h*=1099511628211ULL; } return h;
+}
+void pm_scan_buffer_bytes(const unsigned char *buf, size_t len, const unsigned char *pat,
+                          size_t patlen, pm_hit_bytes_cb cb, void *ctx){
+    if(patlen==0 || patlen>len) return;
+    for(size_t off=0; off+patlen<=len; off++)
+        if(memcmp(buf+off,pat,patlen)==0) cb(off, pm_hash_bytes(buf+off,patlen), ctx);
+}

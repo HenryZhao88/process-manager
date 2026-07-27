@@ -10,6 +10,7 @@ static uint64_t bits_f64(double v){ uint64_t b=0; memcpy(&b,&v,8); return b; }
 
 struct acc_s { size_t hits[8]; int n; };
 void collect(size_t off, uint64_t bits, void *ctx){ (void)bits; struct acc_s *a=ctx; a->hits[a->n++]=off; }
+void collectb(size_t off, uint64_t h, void *c){ (void)h; struct acc_s *a=c; a->hits[a->n++]=off; }
 
 int main(void){
     pm_type t; assert(pm_parse_type("i32",&t)==0 && t==PM_I32);
@@ -56,6 +57,20 @@ int main(void){
     assert(acc.n==2);
     assert(acc.hits[0]==4 && acc.hits[1]==12); // byte offsets of the two 100s
     printf("pm_scan_buffer OK\n");
+
+    // bytes/string
+    unsigned char pat[16]; size_t pl=0;
+    assert(pm_parse_bytes(PM_BYTES,"deadbeef",pat,sizeof pat,&pl)==0 && pl==4);
+    assert(pat[0]==0xde && pat[3]==0xef);
+    assert(pm_parse_bytes(PM_STR,"hi",pat,sizeof pat,&pl)==0 && pl==2 && pat[0]=='h');
+    unsigned char hay[] = {0,'h','i',0,'h','i'};
+    struct acc_s acc2 = {{0},0};
+    pm_scan_buffer_bytes(hay,sizeof hay,(unsigned char*)"hi",2,collectb,&acc2);
+    assert(acc2.n==2 && acc2.hits[0]==1 && acc2.hits[1]==4);
+    assert(pm_hash_bytes((unsigned char*)"hi",2)==pm_hash_bytes((unsigned char*)"hi",2));
+    assert(pm_hash_bytes((unsigned char*)"hi",2)!=pm_hash_bytes((unsigned char*)"ho",2));
+    printf("pm_bytes OK\n");
+
     printf("pmscan_test OK\n");
     return 0;
 }

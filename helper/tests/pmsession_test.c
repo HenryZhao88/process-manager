@@ -46,6 +46,34 @@ int main(void){
     rewind(out); memset(buf,0,sizeof buf); pm_handle_line(&s, uf, out); fflush(out);
     assert(strncmp(buf,"OK",2)==0);
 
+    // --- string scan/narrow/write round-trip ---
+    static volatile char strbuf[8] = "hi";
+    rewind(out); memset(buf,0,sizeof buf);
+    pm_handle_line(&s, "scan first str hi", out); fflush(out);
+    assert(strncmp(buf,"OK ",3)==0);
+    size_t scount = strtoul(buf+3,0,10); assert(scount>=1);
+    int sfound=0; for(size_t i=0;i<s.n;i++){ if(s.cands[i].addr==(uint64_t)&strbuf[0]) sfound=1; }
+    assert(sfound);
+
+    // nothing mutated -> 'unchanged' narrow keeps our address.
+    rewind(out); memset(buf,0,sizeof buf);
+    pm_handle_line(&s, "scan next unchanged", out); fflush(out);
+    assert(strncmp(buf,"OK ",3)==0);
+    sfound=0; for(size_t i=0;i<s.n;i++){ if(s.cands[i].addr==(uint64_t)&strbuf[0]) sfound=1; }
+    assert(sfound);
+
+    // increased/decreased are not valid ops on str/bytes.
+    rewind(out); memset(buf,0,sizeof buf);
+    pm_handle_line(&s, "scan next increased", out); fflush(out);
+    assert(strncmp(buf,"ERR op",6)==0);
+
+    // write a new string and confirm the buffer actually changed.
+    char sw[160]; snprintf(sw,sizeof sw,"write 0x%llx str yo",(unsigned long long)(uint64_t)&strbuf[0]);
+    rewind(out); memset(buf,0,sizeof buf);
+    pm_handle_line(&s, sw, out); fflush(out);
+    assert(strncmp(buf,"OK",2)==0);
+    assert(strbuf[0]=='y' && strbuf[1]=='o');
+
     fclose(out);
     printf("pmsession_test OK\n");
     return 0;

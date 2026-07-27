@@ -47,8 +47,58 @@ size_t pm_scan_first(pm_session *s, pm_type t, uint64_t target, size_t limit, in
     pm_each_region(s->task, scan_region, &r);
     return s->n;
 }
+
+struct scanctx_bytes { pm_session *s; uint64_t region_base; int oom; };
+static void hit_bytes(size_t off, uint64_t hash, void *ctx){
+    struct scanctx_bytes *c=ctx; if(!push(c->s, c->region_base+off, hash)) c->oom=1;
+}
+struct regionctx_bytes { pm_session *s; const unsigned char *pat; size_t patlen; size_t limit; int *capped; };
+static void scan_region_bytes(uint64_t base, uint64_t size, int writable, void *ctx){
+    struct regionctx_bytes *r=ctx;
+    if(!writable) return;
+    if(r->limit && r->s->n>=r->limit){ *r->capped=1; return; }
+    enum { CHUNK = 1<<20 };
+    unsigned char *buf = malloc(CHUNK);
+    if(!buf){ *r->capped=1; return; }             // OOM allocating scan buffer
+    for(uint64_t off=0; off<size; off+=CHUNK){
+        size_t len = (size-off) < CHUNK ? (size_t)(size-off) : CHUNK;
+        if(pm_read(r->s->task, base+off, buf, len)!=0) continue;
+        struct scanctx_bytes sc = { r->s, base+off, 0 };
+        pm_scan_buffer_bytes(buf, len, r->pat, r->patlen, hit_bytes, &sc);
+        if(sc.oom){ *r->capped=1; break; }         // candidate array OOM: stop, flag incomplete
+        if(r->limit && r->s->n>=r->limit){ *r->capped=1; break; }
+    }
+    free(buf);
+}
+size_t pm_scan_first_bytes(pm_session *s, pm_type t, const unsigned char *pat, size_t patlen,
+                           size_t limit, int *capped){
+    free(s->cands); s->cands=NULL; s->n=0; s->cap=0; s->type=t; *capped=0;
+    if(patlen>sizeof s->pat) patlen=sizeof s->pat;
+    memcpy(s->pat, pat, patlen); s->patlen=patlen;
+    struct regionctx_bytes r = { s, s->pat, s->patlen, limit, capped };
+    pm_each_region(s->task, scan_region_bytes, &r);
+    return s->n;
+}
+
 size_t pm_scan_next(pm_session *s, pm_op op, uint64_t target){
-    int sz = pm_type_size(s->type); if(sz<=0) return s->n;
+    int sz = pm_type_size(s->type);
+    if(sz<=0){
+        // str/bytes narrowing: exact compares raw bytes to the stored pattern;
+        // changed/unchanged compare the current hash to the stored hash.
+        size_t w=0;
+        unsigned char cur[sizeof s->pat];
+        for(size_t i=0;i<s->n;i++){
+            if(pm_read(s->task, s->cands[i].addr, cur, s->patlen)!=0) continue; // gone -> drop
+            uint64_t h = pm_hash_bytes(cur, s->patlen);
+            int keep;
+            if(op==PM_EXACT) keep = (memcmp(cur, s->pat, s->patlen)==0);
+            else if(op==PM_CHANGED) keep = (h != s->cands[i].last);
+            else if(op==PM_UNCHANGED) keep = (h == s->cands[i].last);
+            else keep = 0; // increased/decreased are rejected before reaching here
+            if(keep){ s->cands[w].addr=s->cands[i].addr; s->cands[w].last=h; w++; }
+        }
+        s->n=w; return s->n;
+    }
     size_t w=0;
     for(size_t i=0;i<s->n;i++){
         uint64_t cur=0;
@@ -95,13 +145,21 @@ int pm_handle_line(pm_session *s, const char *line, FILE *out){
         pm_type t;
         if(!strcmp(a,"first")){
             if(pm_parse_type(b,&t)!=0){ fprintf(out,"ERR type\n"); return 0; }
+            if(pm_type_size(t)==0){
+                unsigned char pat[256]; size_t patlen=0;
+                if(pm_parse_bytes(t,c,pat,sizeof pat,&patlen)!=0){ fprintf(out,"ERR value\n"); return 0; }
+                int capped=0; size_t n=pm_scan_first_bytes(s,t,pat,patlen,0,&capped);
+                fprintf(out,"OK %zu%s\n", n, capped?" CAPPED":""); return 0;
+            }
             uint64_t target; if(pm_parse_number(t,c,&target)!=0){ fprintf(out,"ERR value\n"); return 0; }
             int capped=0; size_t n=pm_scan_first(s,t,target,0,&capped);
             fprintf(out,"OK %zu%s\n", n, capped?" CAPPED":""); return 0;
         } else if(!strcmp(a,"next")){
             pm_op op; if(pm_parse_op(b,&op)!=0){ fprintf(out,"ERR op\n"); return 0; }
+            int is_bytes = pm_type_size(s->type)==0;
+            if(is_bytes && (op==PM_INCREASED || op==PM_DECREASED)){ fprintf(out,"ERR op\n"); return 0; }
             uint64_t target=0;
-            if(op==PM_EXACT){ if(pm_parse_number(s->type,c,&target)!=0){ fprintf(out,"ERR value\n"); return 0; } }
+            if(op==PM_EXACT && !is_bytes){ if(pm_parse_number(s->type,c,&target)!=0){ fprintf(out,"ERR value\n"); return 0; } }
             size_t n=pm_scan_next(s,op,target);
             fprintf(out,"OK %zu\n", n); return 0;
         }
@@ -113,8 +171,10 @@ int pm_handle_line(pm_session *s, const char *line, FILE *out){
         size_t count = off<end ? end-off : 0;
         fprintf(out,"RES %zu\n", count);
         char vbuf[64];
+        int is_bytes = pm_type_size(s->type)==0;
         for(size_t i=off;i<end;i++){
-            pm_format_number(s->type, s->cands[i].last, vbuf, sizeof vbuf);
+            if(is_bytes) snprintf(vbuf,sizeof vbuf,"#%016llx",(unsigned long long)s->cands[i].last);
+            else pm_format_number(s->type, s->cands[i].last, vbuf, sizeof vbuf);
             fprintf(out,"0x%llx %s\n",(unsigned long long)s->cands[i].addr, vbuf);
         }
         return 0;
@@ -122,6 +182,14 @@ int pm_handle_line(pm_session *s, const char *line, FILE *out){
     if(!strcmp(cmd,"write")){
         uint64_t addr = strtoull(a,0,16); pm_type t;
         if(pm_parse_type(b,&t)!=0){ fprintf(out,"ERR type\n"); return 0; }
+        if(pm_type_size(t)==0){
+            unsigned char pat[256]; size_t patlen=0;
+            if(pm_parse_bytes(t,c,pat,sizeof pat,&patlen)!=0){ fprintf(out,"ERR value\n"); return 0; }
+            if(pm_write(s->task, addr, pat, patlen)!=0){ fprintf(out,"ERR write\n"); return 0; }
+            uint64_t h = pm_hash_bytes(pat, patlen);
+            for(size_t i=0;i<s->n;i++) if(s->cands[i].addr==addr) s->cands[i].last=h;
+            fprintf(out,"OK\n"); return 0;
+        }
         uint64_t bits; if(pm_parse_number(t,c,&bits)!=0){ fprintf(out,"ERR value\n"); return 0; }
         int sz=pm_type_size(t);
         if(pm_write(s->task, addr, &bits, sz)!=0){ fprintf(out,"ERR write\n"); return 0; }

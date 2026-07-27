@@ -17,4 +17,10 @@ typedef void (*pm_hit_cb)(size_t offset, uint64_t bits, void *ctx);
 void pm_scan_buffer(const unsigned char *buf, size_t len, pm_type t, uint64_t target,
                     pm_hit_cb cb, void *ctx);
 
+int pm_parse_bytes(pm_type t, const char *s, unsigned char *out, size_t cap, size_t *len);
+uint64_t pm_hash_bytes(const unsigned char *p, size_t len);
+typedef void (*pm_hit_bytes_cb)(size_t offset, uint64_t hash, void *ctx);
+void pm_scan_buffer_bytes(const unsigned char *buf, size_t len, const unsigned char *pat,
+                          size_t patlen, pm_hit_bytes_cb cb, void *ctx);
+
 #endif
