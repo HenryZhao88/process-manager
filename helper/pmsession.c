@@ -5,14 +5,20 @@
 void pm_session_init(pm_session *s, mach_port_t task){
     s->task=task; s->cands=NULL; s->n=0; s->cap=0; s->type=PM_I32;
 }
-static void push(pm_session *s, uint64_t addr, uint64_t bits){
-    if(s->n==s->cap){ s->cap = s->cap? s->cap*2 : 4096; s->cands=realloc(s->cands, s->cap*sizeof(pm_cand)); }
+static int push(pm_session *s, uint64_t addr, uint64_t bits){
+    if(s->n==s->cap){
+        size_t ncap = s->cap? s->cap*2 : 4096;
+        pm_cand *np = realloc(s->cands, ncap*sizeof(pm_cand));
+        if(!np) return 0;            // OOM: keep the old buffer, signal caller
+        s->cands=np; s->cap=ncap;
+    }
     s->cands[s->n].addr=addr; s->cands[s->n].last=bits; s->n++;
+    return 1;
 }
 
-struct scanctx { pm_session *s; uint64_t region_base; };
+struct scanctx { pm_session *s; uint64_t region_base; int oom; };
 static void hit(size_t off, uint64_t bits, void *ctx){
-    struct scanctx *c=ctx; push(c->s, c->region_base+off, bits);
+    struct scanctx *c=ctx; if(!push(c->s, c->region_base+off, bits)) c->oom=1;
 }
 
 struct regionctx { pm_session *s; pm_type t; uint64_t target; size_t limit; int *capped; };
@@ -20,14 +26,15 @@ static void scan_region(uint64_t base, uint64_t size, int writable, void *ctx){
     struct regionctx *r=ctx;
     if(!writable) return;
     if(r->limit && r->s->n>=r->limit){ *r->capped=1; return; }
-    // read region in chunks
     enum { CHUNK = 1<<20 };
     unsigned char *buf = malloc(CHUNK);
+    if(!buf){ *r->capped=1; return; }             // OOM allocating scan buffer
     for(uint64_t off=0; off<size; off+=CHUNK){
         size_t len = (size-off) < CHUNK ? (size_t)(size-off) : CHUNK;
-        if(pm_read(r->s->task, base+off, buf, len)!=0) continue; // unreadable sub-range
-        struct scanctx sc = { r->s, base+off };
+        if(pm_read(r->s->task, base+off, buf, len)!=0) continue;
+        struct scanctx sc = { r->s, base+off, 0 };
         pm_scan_buffer(buf, len, r->t, r->target, hit, &sc);
+        if(sc.oom){ *r->capped=1; break; }         // candidate array OOM: stop, flag incomplete
         if(r->limit && r->s->n>=r->limit){ *r->capped=1; break; }
     }
     free(buf);
@@ -91,6 +98,7 @@ int pm_handle_line(pm_session *s, const char *line, FILE *out){
         uint64_t bits; if(pm_parse_number(t,c,&bits)!=0){ fprintf(out,"ERR value\n"); return 0; }
         int sz=pm_type_size(t);
         if(pm_write(s->task, addr, &bits, sz)!=0){ fprintf(out,"ERR write\n"); return 0; }
+        for(size_t i=0;i<s->n;i++) if(s->cands[i].addr==addr) s->cands[i].last=bits;
         fprintf(out,"OK\n"); return 0;
     }
     fprintf(out,"ERR cmd\n"); return 0;
