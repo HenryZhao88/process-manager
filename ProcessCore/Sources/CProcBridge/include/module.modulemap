@@ -1,0 +1,4 @@
+module CProcBridge {
+    header "CProcBridge.h"
+    export *
+}

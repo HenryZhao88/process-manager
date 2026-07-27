@@ -1,0 +1,42 @@
+#include "CProcBridge.h"
+#include <libproc.h>
+#include <sys/proc_info.h>
+#include <string.h>
+#include <errno.h>
+
+int pm_list_pids(pid_t *buf, int cap) {
+    int bytes = proc_listpids(PROC_ALL_PIDS, 0, buf, cap * (int)sizeof(pid_t));
+    if (bytes <= 0) return -1;
+    return bytes / (int)sizeof(pid_t);
+}
+
+int pm_proc_info(pid_t pid, pm_proc_t *out) {
+    struct proc_bsdinfo bsd;
+    int r = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsd, PROC_PIDTBSDINFO_SIZE);
+    if (r != PROC_PIDTBSDINFO_SIZE) return -1;
+
+    memset(out, 0, sizeof(*out));
+    out->pid = pid;
+    out->ppid = bsd.pbi_ppid;
+    out->uid = bsd.pbi_uid;
+    out->status = bsd.pbi_status;
+    out->start_sec = bsd.pbi_start_tvsec;
+    out->start_usec = bsd.pbi_start_tvusec;
+    strncpy(out->name, bsd.pbi_name[0] ? bsd.pbi_name : bsd.pbi_comm, sizeof(out->name) - 1);
+
+    struct proc_taskinfo task;
+    if (proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &task, PROC_PIDTASKINFO_SIZE) == PROC_PIDTASKINFO_SIZE) {
+        out->cpu_ns = task.pti_total_user + task.pti_total_system;
+        out->resident_bytes = task.pti_resident_size;
+        out->thread_count = task.pti_threadnum;
+        out->task_info_ok = 1;
+    } else {
+        out->task_info_ok = 0; /* another user's process, or it exited: stats unavailable */
+    }
+
+    char pathbuf[PROC_PIDPATHINFO_MAXSIZE];
+    if (proc_pidpath(pid, pathbuf, sizeof(pathbuf)) > 0) {
+        strncpy(out->path, pathbuf, sizeof(out->path) - 1);
+    }
+    return 0;
+}
