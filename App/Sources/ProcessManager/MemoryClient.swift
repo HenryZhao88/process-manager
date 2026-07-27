@@ -31,7 +31,8 @@ public final class MemoryClient {
         for _ in 0..<n {
             let line = try ch.recvLine()
             let parts = line.split(separator: " ", maxSplits: 1)
-            guard parts.count == 2, let addr = UInt64(parts[0].dropFirst(2), radix: 16) else {
+            guard parts.count == 2, parts[0].hasPrefix("0x"),
+                  let addr = UInt64(parts[0].dropFirst(2), radix: 16) else {
                 throw MemoryError.protocolError(line)
             }
             out.append(ScanResult(address: addr, value: String(parts[1])))

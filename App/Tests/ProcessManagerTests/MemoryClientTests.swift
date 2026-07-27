@@ -42,4 +42,9 @@ final class MemoryClientTests: XCTestCase {
         let c = MemoryClient(channel: ch)
         XCTAssertThrowsError(try c.write(address: 0x10, type: .i32, value: "1"))
     }
+    func testMalformedResultAddressThrows() {
+        let ch = FakeChannel(); ch.toReturn = ["RES 1", "abc1000 100"]
+        let c = MemoryClient(channel: ch)
+        XCTAssertThrowsError(try c.results(offset: 0, limit: 1))
+    }
 }
