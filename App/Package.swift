@@ -13,6 +13,10 @@ let package = Package(
             dependencies: [
                 .product(name: "ProcessCore", package: "ProcessCore")
             ]
+        ),
+        .testTarget(
+            name: "ProcessManagerTests",
+            dependencies: ["ProcessManager"]
         )
     ]
 )
