@@ -17,6 +17,8 @@ struct ContentView: View {
     @State private var coordinator = KillCoordinator()
     @State private var loop: SamplerLoop?
     @State private var query = ""
+    @State private var session = MemorySession()
+    @State private var showSidebar = false
 
     private var helperReady: Bool { KillCoordinator.helperReady }
 
@@ -39,7 +41,20 @@ struct ContentView: View {
 
             Divider()
 
-            ProcessTreeView(store: store, coordinator: coordinator, query: query)
+            HStack(spacing: 0) {
+                ProcessTreeView(store: store, coordinator: coordinator, query: query)
+
+                if showSidebar {
+                    Divider()
+                    MemorySidebar(session: session, store: store).frame(width: 340)
+                }
+            }
+        }
+        .toolbar {
+            Button(action: { showSidebar.toggle() }) {
+                Label("Memory", systemImage: "memorychip")
+            }
+            .keyboardShortcut("m", modifiers: .command)
         }
         .onAppear {
             let l = SamplerLoop(store: store, source: LibprocSource())
