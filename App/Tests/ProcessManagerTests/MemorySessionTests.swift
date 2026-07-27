@@ -1,0 +1,24 @@
+import XCTest
+@testable import ProcessManager
+
+@MainActor
+final class MemorySessionTests: XCTestCase {
+    private func client(_ lines: [String]) -> MemoryClient {
+        let ch = FakeChannel(); ch.toReturn = lines; return MemoryClient(channel: ch)
+    }
+    func testAttachThenFirstScanUpdatesCount() async {
+        let s = MemorySession()
+        s.attach(pid: 123, name: "test") { _ in self.client(["OK 7"]) }
+        XCTAssertEqual(s.attachedPID, 123)
+        s.valueType = .i32
+        await s.firstScan(value: "100")
+        XCTAssertEqual(s.resultCount, 7)
+        XCTAssertEqual(s.status, .attached)
+    }
+    func testAttachFailureSetsError() {
+        let s = MemorySession()
+        s.attach(pid: 9, name: "x") { _ in throw MemoryError.attachFailed }
+        XCTAssertEqual(s.status, .error)
+        XCTAssertNotNil(s.errorMessage)
+    }
+}
