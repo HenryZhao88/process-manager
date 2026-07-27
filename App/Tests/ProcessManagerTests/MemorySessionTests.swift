@@ -57,4 +57,26 @@ final class MemorySessionTests: XCTestCase {
         XCTAssertFalse(s.capped)
         XCTAssertEqual(s.attachedPID, 2)
     }
+
+    func testWriteAllWritesEachAddress() async {
+        let ch = FakeChannel()
+        // per write: "OK" then reloadPage "RES 0"
+        ch.toReturn = ["OK", "RES 0", "OK", "RES 0", "OK", "RES 0"]
+        let s = MemorySession()
+        s.attach(pid: 1, name: "x") { _ in MemoryClient(channel: ch) }
+        s.valueType = .i32
+        await s.writeAll(addresses: [0x10, 0x20, 0x30], value: "7")
+        let writes = ch.sent.filter { $0.hasPrefix("write") }
+        XCTAssertEqual(writes.count, 3)
+        XCTAssertTrue(writes.contains("write 0x10 i32 7"))
+    }
+
+    func testFreezeAllFreezesEachSelected() async {
+        let ch = FakeChannel(); ch.toReturn = ["OK", "OK"]
+        let s = MemorySession()
+        s.attach(pid: 1, name: "x") { _ in MemoryClient(channel: ch) }
+        await s.freezeAll(addresses: [0x10, 0x20], value: "5")
+        XCTAssertEqual(s.frozen.count, 2)
+        XCTAssertEqual(s.frozen[0x10], "5")
+    }
 }

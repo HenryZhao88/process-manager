@@ -6,7 +6,7 @@ struct MemorySidebar: View {
     let store: ProcessStore
     @State private var value = ""
     @State private var limitText = "1000000"
-    @State private var selectedAddress: UInt64?
+    @State private var selectedAddresses = Set<UInt64>()
     @State private var pageOffset = 0
     @State private var editValue = ""
 
@@ -37,7 +37,7 @@ struct MemorySidebar: View {
             Spacer()
         }
         .padding(10)
-        .onChange(of: session.valueType) { selectedAddress = nil; editValue = "" }
+        .onChange(of: session.valueType) { selectedAddresses = []; editValue = "" }
     }
 
     private var scanControls: some View {
@@ -52,7 +52,7 @@ struct MemorySidebar: View {
                 TextField("Value", text: $value)
                 Button("First Scan") {
                     Task { await session.firstScan(value: value); pageOffset = 0 }
-                    selectedAddress = nil; editValue = ""
+                    selectedAddresses = []; editValue = ""
                 }
                     .disabled(session.status == .scanning)
             }
@@ -68,7 +68,7 @@ struct MemorySidebar: View {
             }
             Button("Next Scan") {
                 Task { await session.nextScan(value: session.op == .exact ? value : nil); pageOffset = 0 }
-                selectedAddress = nil; editValue = ""
+                selectedAddresses = []; editValue = ""
             }
                 .disabled(session.status == .scanning || (!session.valueType.isNumeric && (session.op == .increased || session.op == .decreased)))
 
@@ -91,7 +91,7 @@ struct MemorySidebar: View {
 
     private var resultsList: some View {
         VStack(alignment: .leading, spacing: 6) {
-            List(session.resultPage, selection: $selectedAddress) { result in
+            List(session.resultPage, selection: $selectedAddresses) { result in
                 HStack {
                     Text(String(format: "0x%llx", result.address))
                         .font(.system(.body, design: .monospaced))
@@ -101,11 +101,17 @@ struct MemorySidebar: View {
                 .tag(result.address)
             }
             .frame(minHeight: 150, maxHeight: 300)
-            .onChange(of: selectedAddress) { _, newValue in
-                editValue = session.resultPage.first(where: { $0.address == newValue })?.value ?? ""
+            .onChange(of: selectedAddresses) { _, newValue in
+                if newValue.count == 1, let a = newValue.first {
+                    editValue = session.resultPage.first(where: { $0.address == a })?.value ?? ""
+                }
             }
 
             HStack {
+                // Selects the loaded page (results are paged; narrow first for the full set).
+                Button("Select All") { selectedAddresses = Set(session.resultPage.map(\.address)) }
+                    .keyboardShortcut("a", modifiers: .command)
+                    .disabled(session.resultPage.isEmpty)
                 Button("Prev") { changePage(by: -200) }
                     .disabled(pageOffset <= 0)
                 Text(pageLabel)
@@ -130,18 +136,24 @@ struct MemorySidebar: View {
 
     private var editControls: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let sel = selectedAddress {
-                Text("Selected: " + String(format: "0x%llx", sel)).font(.caption)
+            if selectedAddresses.isEmpty {
+                Text("Select a result to edit (⌘A selects all)").font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text(selectedAddresses.count == 1
+                     ? "Selected: " + String(format: "0x%llx", selectedAddresses.first!)
+                     : "\(selectedAddresses.count) selected")
+                    .font(.caption)
                 HStack {
                     TextField("Value", text: $editValue)
-                    Button("Write") { Task { await session.write(address: sel, value: editValue); pageOffset = 0 } }
-                    Toggle("Freeze", isOn: Binding(
-                        get: { session.frozen[sel] != nil },
-                        set: { _ in Task { await session.toggleFreeze(address: sel, value: editValue) } }
-                    ))
+                    Button(selectedAddresses.count > 1 ? "Write all" : "Write") {
+                        let addrs = Array(selectedAddresses)
+                        Task { await session.writeAll(addresses: addrs, value: editValue); pageOffset = 0 }
+                    }
+                    Button(selectedAddresses.count > 1 ? "Freeze all" : "Freeze") {
+                        let addrs = Array(selectedAddresses)
+                        Task { await session.freezeAll(addresses: addrs, value: editValue) }
+                    }
                 }
-            } else {
-                Text("Select a result to edit").font(.caption).foregroundStyle(.secondary)
             }
         }
     }

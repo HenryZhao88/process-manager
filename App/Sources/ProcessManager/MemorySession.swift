@@ -130,6 +130,17 @@ public final class MemorySession {
         else { frozen[address] = isFrozen ? nil : value; errorMessage = nil }
         busy = false
     }
+    /// Write the same value to every given address (serialized via the busy guard).
+    public func writeAll(addresses: [UInt64], value: String) async {
+        for a in addresses { await write(address: a, value: value) }
+    }
+
+    /// Freeze every given address not already frozen at `value`. If the helper's
+    /// 256-slot table fills, `toggleFreeze` surfaces the `ERR frozenfull` error.
+    public func freezeAll(addresses: [UInt64], value: String) async {
+        for a in addresses where frozen[a] == nil { await toggleFreeze(address: a, value: value) }
+    }
+
     public func detach() {
         generation += 1
         busy = false

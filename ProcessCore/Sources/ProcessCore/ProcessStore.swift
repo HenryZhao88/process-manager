@@ -8,6 +8,7 @@ public final class ProcessStore {
     public private(set) var diffByID: [ProcID: DiffEntry] = [:]
     public var expanded: Set<ProcID> = []
     public var selected: ProcID?
+    public var sortMode: ProcSortMode = .name
 
     public init() {}
 
@@ -24,7 +25,13 @@ public final class ProcessStore {
         // reused by a live process this cycle, since buildTree links children by
         // raw pid and would otherwise merge the two under one parent.
         let dying = baseline.filter { !currentIDs.contains($0.id) && !currentPids.contains($0.pid) }
-        tree = buildTree(current + dying)
+        tree = sortTree(buildTree(current + dying), by: sortMode) { self.cpuPercent(for: $0) }
+    }
+
+    /// Re-sort the current tree in place (e.g. when the user changes sort mode),
+    /// without waiting for the next sample.
+    public func resort() {
+        tree = sortTree(tree, by: sortMode) { self.cpuPercent(for: $0) }
     }
 
     public func cpuPercent(for id: ProcID) -> Double { diffByID[id]?.cpuPercent ?? 0 }

@@ -33,9 +33,18 @@ struct ContentView: View {
                      : "Limited — own processes only. Run ./scripts/install.sh for full control")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
+                Picker("Sort", selection: $store.sortMode) {
+                    Text("Name").tag(ProcSortMode.name)
+                    Text("CPU").tag(ProcSortMode.cpu)
+                    Text("Memory").tag(ProcSortMode.memory)
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 220)
+                .labelsHidden()
+                .onChange(of: store.sortMode) { store.resort() }
                 TextField("Search name or PID", text: $query)
                     .textFieldStyle(.roundedBorder)
-                    .frame(width: 220)
+                    .frame(width: 200)
             }
             .padding(8)
 
