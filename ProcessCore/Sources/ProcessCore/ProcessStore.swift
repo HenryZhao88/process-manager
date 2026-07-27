@@ -19,7 +19,11 @@ public final class ProcessStore {
         // Keep just-exited processes in the tree for ONE refresh so the UI can
         // flash them red (.dying); they drop on the next cycle.
         let currentIDs = Set(current.map(\.id))
-        let dying = baseline.filter { !currentIDs.contains($0.id) }
+        let currentPids = Set(current.map(\.pid))
+        // Retain exited processes for one refresh — but skip any whose PID was
+        // reused by a live process this cycle, since buildTree links children by
+        // raw pid and would otherwise merge the two under one parent.
+        let dying = baseline.filter { !currentIDs.contains($0.id) && !currentPids.contains($0.pid) }
         tree = buildTree(current + dying)
     }
 

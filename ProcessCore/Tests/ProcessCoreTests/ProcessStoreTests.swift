@@ -43,4 +43,18 @@ final class ProcessStoreTests: XCTestCase {
         store.apply(previous: [s(1, 0)], current: [s(1, 0)], interval: 1)
         XCTAssertFalse(store.tree[0].children.map(\.snapshot.pid).contains(10))
     }
+
+    func testDyingNodeDroppedIfPidReused() {
+        let store = ProcessStore()
+        store.apply(previous: nil, current: [s(1, 0), s(10, 1)], interval: 1)
+        // Next cycle: original pid 10 (startTime 0) exited, but pid 10 was reused
+        // by a NEW process (startTime 999). The dead one must NOT be retained.
+        let reused = ProcSnapshot(pid: 10, ppid: 1, uid: 0, name: "reused", path: "",
+                                  cpuNanos: 0, residentBytes: 0, threadCount: 1,
+                                  status: 2, startTime: 999)
+        store.apply(previous: [s(1, 0), s(10, 1)], current: [s(1, 0), reused], interval: 1)
+        let pid10Nodes = store.tree[0].children.filter { $0.snapshot.pid == 10 }
+        XCTAssertEqual(pid10Nodes.count, 1) // only the live reused one; no cross-contamination
+        XCTAssertEqual(pid10Nodes.first?.snapshot.startTime, 999)
+    }
 }
