@@ -26,15 +26,22 @@ final class TreeBuilderTests: XCTestCase {
         XCTAssertEqual(tree[0].children.map(\.snapshot.pid), [20, 30])
     }
 
-    func testSelfParentingDoesNotCrash() {
-        // A process listed as its own parent must not recurse infinitely.
-        let tree = buildTree([snap(1, 0), snap(5, 5)])
-        XCTAssertEqual(tree.map(\.snapshot.pid), [1]) // pid 5 is not a root and self-references; excluded, no crash
+    func testRootedSelfParentTerminates() {
+        // pid 5 is a child of root 1 AND lists itself as parent (duplicate pid 5
+        // entry). Without the visited guard, descending into pid 5 recurses forever.
+        let tree = buildTree([snap(1, 0), snap(5, 1), snap(5, 5)])
+        XCTAssertEqual(tree.map(\.snapshot.pid), [1])
+        XCTAssertEqual(tree[0].children.map(\.snapshot.pid), [5])
+        XCTAssertTrue(tree[0].children[0].children.isEmpty) // self-edge cut by guard
     }
 
-    func testCycleTerminates() {
-        // 20 -> 21 -> 20 with no external root anchor: must terminate, not hang.
-        let tree = buildTree([snap(20, 21), snap(21, 20)])
-        XCTAssertTrue(tree.isEmpty)
+    func testRootedCycleTerminates() {
+        // root 1 -> 20 -> 21 -> (back-edge to 20). Duplicate pid 20 (ppid 1 and
+        // ppid 21) forms a cycle reachable from the root; without the guard this hangs.
+        let tree = buildTree([snap(1, 0), snap(20, 1), snap(21, 20), snap(20, 21)])
+        XCTAssertEqual(tree.map(\.snapshot.pid), [1])
+        XCTAssertEqual(tree[0].children.map(\.snapshot.pid), [20])
+        XCTAssertEqual(tree[0].children[0].children.map(\.snapshot.pid), [21])
+        XCTAssertTrue(tree[0].children[0].children[0].children.isEmpty) // back-edge cut
     }
 }
