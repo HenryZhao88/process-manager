@@ -28,4 +28,21 @@ final class DiffEngineTests: XCTestCase {
         let d = diff(old: [s(10, cpu: 0)], new: [s(10, cpu: 5)], interval: 0)
         XCTAssertEqual(d[ProcID(pid: 10, startTime: 0)]!.cpuPercent, 0)
     }
+    func testCpuUnderflowGuarded() {
+        // new < old must NOT trap UInt64; cpu clamps to 0, state stays steady.
+        let d = diff(old: [s(10, cpu: 1_000_000_000)], new: [s(10, cpu: 50)], interval: 1)
+        XCTAssertEqual(d[ProcID(pid: 10, startTime: 0)]!.cpuPercent, 0)
+        XCTAssertEqual(d[ProcID(pid: 10, startTime: 0)]!.state, .steady)
+    }
+
+    func testNegativeIntervalGivesZeroCpu() {
+        let d = diff(old: [s(10, cpu: 0)], new: [s(10, cpu: 5_000_000_000)], interval: -1)
+        XCTAssertEqual(d[ProcID(pid: 10, startTime: 0)]!.cpuPercent, 0)
+    }
+
+    func testEqualCpuGivesZero() {
+        let d = diff(old: [s(10, cpu: 500)], new: [s(10, cpu: 500)], interval: 1)
+        XCTAssertEqual(d[ProcID(pid: 10, startTime: 0)]!.cpuPercent, 0)
+        XCTAssertEqual(d[ProcID(pid: 10, startTime: 0)]!.state, .steady)
+    }
 }
