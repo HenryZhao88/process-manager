@@ -1,32 +1,33 @@
 #!/bin/bash
-# Build ProcessManager, install it to /Applications, and make it launch as root
+# Build ProcessManager, install to /Applications, and make it launch as root
 # (setuid) so clicking the Dock icon runs the whole app with euid 0.
 #
-# Re-run this after every rebuild — building resets the executable's ownership.
+# Re-run after every rebuild — building resets the executable's ownership.
+# The two `sudo` lines will prompt for your password once.
 set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
 
 APP="/Applications/ProcessManager.app"
 BIN="$APP/Contents/MacOS/ProcessManager"
-PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 
-cd "$PROJECT_DIR"
+# 1. Build the .app bundle (no Xcode needed).
+./scripts/build-app.sh
 
-echo "==> Building Release app…"
-xcodebuild -project ProcessManager.xcodeproj -scheme ProcessManager \
-  -configuration Release -destination 'platform=macOS' \
-  -derivedDataPath build
-
+# 2. Install into /Applications.
 echo "==> Installing to $APP …"
 rm -rf "$APP"
-cp -R "build/Build/Products/Release/ProcessManager.app" "$APP"
+cp -R "dist/ProcessManager.app" "$APP"
 
-echo "==> Clearing quarantine (so setuid is honored, no App Translocation)…"
+# 3. Clear quarantine so the setuid bit is honored (no App Translocation).
 xattr -dr com.apple.quarantine "$APP" || true
 
-echo "==> Setting setuid root on the executable (needs your password once)…"
+# 4. Make the main executable setuid root.
+echo "==> Setting setuid root (enter your password if prompted)…"
 sudo chown root:wheel "$BIN"
 sudo chmod 4755 "$BIN"
 
 echo ""
-echo "Done. Launch ProcessManager from the Dock — the banner should read"
-echo "'Running as root — full process control' (euid 0)."
+echo "Done. Launch ProcessManager from the Dock / Launchpad."
+echo "The banner should read 'Running as root — full process control' (euid 0)."

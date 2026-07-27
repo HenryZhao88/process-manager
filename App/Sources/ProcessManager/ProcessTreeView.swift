@@ -1,4 +1,5 @@
 import SwiftUI
+import Foundation
 import ProcessCore
 
 /// Live, color-coded process tree with per-process columns and a right-click

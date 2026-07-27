@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import ProcessCore
 
 /// Terminates processes via `kill(2)`. Because the app runs as root (setuid
