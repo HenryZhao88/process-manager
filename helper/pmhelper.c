@@ -21,6 +21,7 @@
 #include <string.h>
 #include <signal.h>
 #include <unistd.h>
+#include "pmsession.h"
 
 static int do_kill(int argc, char **argv) {
     if (argc != 4) {
@@ -48,6 +49,21 @@ static int do_kill(int argc, char **argv) {
 int main(int argc, char **argv) {
     if (argc >= 2 && strcmp(argv[1], "kill") == 0) {
         return do_kill(argc, argv);
+    }
+    if(argc==3 && strcmp(argv[1],"mem")==0){
+        if(setuid(0)!=0){ fprintf(stderr,"ERR notroot\n"); return 3; }
+        pid_t pid=(pid_t)strtol(argv[2],0,10);
+        mach_port_t task;
+        if(pm_attach(pid,&task)!=0){ printf("ERR attach\n"); fflush(stdout); return 4; }
+        printf("OK attached\n"); fflush(stdout);
+        pm_session s; pm_session_init(&s, task);
+        char *line=NULL; size_t cap=0;
+        while(getline(&line,&cap,stdin)>0){
+            line[strcspn(line,"\n")]=0;
+            if(pm_handle_line(&s, line, stdout)) break;
+            fflush(stdout);
+        }
+        free(line); return 0;
     }
     fprintf(stderr, "usage: pmhelper kill <pid> <signal>\n");
     return 2;

@@ -1,0 +1,97 @@
+#include "pmsession.h"
+#include <stdlib.h>
+#include <string.h>
+
+void pm_session_init(pm_session *s, mach_port_t task){
+    s->task=task; s->cands=NULL; s->n=0; s->cap=0; s->type=PM_I32;
+}
+static void push(pm_session *s, uint64_t addr, uint64_t bits){
+    if(s->n==s->cap){ s->cap = s->cap? s->cap*2 : 4096; s->cands=realloc(s->cands, s->cap*sizeof(pm_cand)); }
+    s->cands[s->n].addr=addr; s->cands[s->n].last=bits; s->n++;
+}
+
+struct scanctx { pm_session *s; uint64_t region_base; };
+static void hit(size_t off, uint64_t bits, void *ctx){
+    struct scanctx *c=ctx; push(c->s, c->region_base+off, bits);
+}
+
+struct regionctx { pm_session *s; pm_type t; uint64_t target; size_t limit; int *capped; };
+static void scan_region(uint64_t base, uint64_t size, int writable, void *ctx){
+    struct regionctx *r=ctx;
+    if(!writable) return;
+    if(r->limit && r->s->n>=r->limit){ *r->capped=1; return; }
+    // read region in chunks
+    enum { CHUNK = 1<<20 };
+    unsigned char *buf = malloc(CHUNK);
+    for(uint64_t off=0; off<size; off+=CHUNK){
+        size_t len = (size-off) < CHUNK ? (size_t)(size-off) : CHUNK;
+        if(pm_read(r->s->task, base+off, buf, len)!=0) continue; // unreadable sub-range
+        struct scanctx sc = { r->s, base+off };
+        pm_scan_buffer(buf, len, r->t, r->target, hit, &sc);
+        if(r->limit && r->s->n>=r->limit){ *r->capped=1; break; }
+    }
+    free(buf);
+}
+size_t pm_scan_first(pm_session *s, pm_type t, uint64_t target, size_t limit, int *capped){
+    free(s->cands); s->cands=NULL; s->n=0; s->cap=0; s->type=t; *capped=0;
+    struct regionctx r = { s, t, target, limit, capped };
+    pm_each_region(s->task, scan_region, &r);
+    return s->n;
+}
+size_t pm_scan_next(pm_session *s, pm_op op, uint64_t target){
+    int sz = pm_type_size(s->type); if(sz<=0) return s->n;
+    size_t w=0;
+    for(size_t i=0;i<s->n;i++){
+        uint64_t cur=0;
+        if(pm_read(s->task, s->cands[i].addr, &cur, sz)!=0) continue; // gone -> drop
+        if(pm_match(s->type, op, cur, s->cands[i].last, target)){
+            s->cands[w].addr=s->cands[i].addr; s->cands[w].last=cur; w++;
+        }
+    }
+    s->n=w; return s->n;
+}
+int pm_handle_line(pm_session *s, const char *line, FILE *out){
+    char cmd[16]={0}, a[16]={0}, b[64]={0}, c[64]={0};
+    int nf = sscanf(line, "%15s %15s %63s %63s", cmd, a, b, c);
+    if(nf<1){ fprintf(out,"ERR parse\n"); return 0; }
+
+    if(!strcmp(cmd,"quit")) return 1;
+
+    if(!strcmp(cmd,"scan")){
+        pm_type t;
+        if(!strcmp(a,"first")){
+            if(pm_parse_type(b,&t)!=0){ fprintf(out,"ERR type\n"); return 0; }
+            uint64_t target; if(pm_parse_number(t,c,&target)!=0){ fprintf(out,"ERR value\n"); return 0; }
+            int capped=0; size_t n=pm_scan_first(s,t,target,0,&capped);
+            fprintf(out,"OK %zu%s\n", n, capped?" CAPPED":""); return 0;
+        } else if(!strcmp(a,"next")){
+            pm_op op; if(pm_parse_op(b,&op)!=0){ fprintf(out,"ERR op\n"); return 0; }
+            uint64_t target=0;
+            if(op==PM_EXACT){ if(pm_parse_number(s->type,c,&target)!=0){ fprintf(out,"ERR value\n"); return 0; } }
+            size_t n=pm_scan_next(s,op,target);
+            fprintf(out,"OK %zu\n", n); return 0;
+        }
+        fprintf(out,"ERR scan\n"); return 0;
+    }
+    if(!strcmp(cmd,"results")){
+        size_t off=strtoul(a,0,10), lim=strtoul(b,0,10);
+        size_t end = off+lim; if(end>s->n) end=s->n;
+        size_t count = off<end ? end-off : 0;
+        fprintf(out,"RES %zu\n", count);
+        char vbuf[64];
+        for(size_t i=off;i<end;i++){
+            pm_format_number(s->type, s->cands[i].last, vbuf, sizeof vbuf);
+            fprintf(out,"0x%llx %s\n",(unsigned long long)s->cands[i].addr, vbuf);
+        }
+        return 0;
+    }
+    if(!strcmp(cmd,"write")){
+        uint64_t addr = strtoull(a,0,16); pm_type t;
+        if(pm_parse_type(b,&t)!=0){ fprintf(out,"ERR type\n"); return 0; }
+        uint64_t bits; if(pm_parse_number(t,c,&bits)!=0){ fprintf(out,"ERR value\n"); return 0; }
+        int sz=pm_type_size(t);
+        if(pm_write(s->task, addr, &bits, sz)!=0){ fprintf(out,"ERR write\n"); return 0; }
+        fprintf(out,"OK\n"); return 0;
+    }
+    fprintf(out,"ERR cmd\n"); return 0;
+}

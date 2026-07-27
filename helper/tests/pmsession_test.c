@@ -1,0 +1,40 @@
+#include "../pmsession.h"
+#include "../pmmem.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+int main(void){
+    static volatile int32_t target = 1337; // in our own writable memory
+    mach_port_t task; if(pm_attach(getpid(),&task)!=0){ fprintf(stderr,"skip\n"); return 77; }
+    pm_session s; pm_session_init(&s, task);
+
+    char buf[4096]; FILE *out = fmemopen(buf,sizeof buf,"w");
+    // first scan for 1337 as i32; must find at least our target address.
+    setvbuf(out,NULL,_IONBF,0);
+    rewind(out); memset(buf,0,sizeof buf);
+    char cmd[128]; snprintf(cmd,sizeof cmd,"scan first i32 1337");
+    pm_handle_line(&s, cmd, out); fflush(out);
+    assert(strncmp(buf,"OK ",3)==0);
+    size_t count1 = strtoul(buf+3,0,10); assert(count1>=1);
+
+    // change the value, then narrow with 'decreased' — our address survives.
+    target = 5;
+    rewind(out); memset(buf,0,sizeof buf);
+    pm_handle_line(&s, "scan next decreased", out); fflush(out);
+    assert(strncmp(buf,"OK ",3)==0);
+    // write 999 to the first result and confirm our variable changed if it is that addr
+    // (walk results to find &target)
+    int found=0; for(size_t i=0;i<s.n;i++){ if(s.cands[i].addr==(uint64_t)&target) found=1; }
+    assert(found);
+    char w[160]; snprintf(w,sizeof w,"write 0x%llx i32 999",(unsigned long long)(uint64_t)&target);
+    rewind(out); memset(buf,0,sizeof buf);
+    pm_handle_line(&s, w, out); fflush(out);
+    assert(strncmp(buf,"OK",2)==0);
+    assert(target==999);
+    fclose(out);
+    printf("pmsession_test OK\n");
+    return 0;
+}
