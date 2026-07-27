@@ -47,15 +47,21 @@ public final class MemorySession {
     }
     private func reloadPage(offset: Int) async {
         guard let client else { return }
+        let gen = generation
         let page = await Task.detached { (try? client.results(offset: offset, limit: 200)) ?? [] }.value
+        guard gen == generation else { return }
         resultPage = page
     }
+
     public func loadPage(offset: Int) async {
         guard !busy else { return }
         busy = true
+        let gen = generation
         await reloadPage(offset: offset)
+        guard gen == generation else { return }
         busy = false
     }
+
     public func firstScan(value: String) async {
         guard let client, !busy else { return }
         busy = true
@@ -66,15 +72,16 @@ public final class MemorySession {
         let result: Result<(count: Int, capped: Bool), Error> =
             await Task.detached { do { return .success(try client.firstScan(type: vt, value: value, limit: lim)) }
                                   catch { return .failure(error) } }.value
-        if gen == generation {
-            switch result {
-            case .success(let r): resultCount = r.count; capped = r.capped; status = .attached; errorMessage = nil
-            case .failure(let e): status = .attached; errorMessage = "\(e)"
-            }
-            await reloadPage(offset: 0)
-            busy = false
+        guard gen == generation else { return }
+        switch result {
+        case .success(let r): resultCount = r.count; capped = r.capped; status = .attached; errorMessage = nil
+        case .failure(let e): status = .attached; errorMessage = "\(e)"
         }
+        await reloadPage(offset: 0)
+        guard gen == generation else { return }
+        busy = false
     }
+
     public func nextScan(value: String?) async {
         guard let client, !busy else { return }
         busy = true
@@ -84,15 +91,16 @@ public final class MemorySession {
         let result: Result<Int, Error> =
             await Task.detached { do { return .success(try client.nextScan(op: op, value: v)) }
                                   catch { return .failure(error) } }.value
-        if gen == generation {
-            switch result {
-            case .success(let n): resultCount = n; status = .attached; errorMessage = nil
-            case .failure(let e): status = .attached; errorMessage = "\(e)"
-            }
-            await reloadPage(offset: 0)
-            busy = false
+        guard gen == generation else { return }
+        switch result {
+        case .success(let n): resultCount = n; status = .attached; errorMessage = nil
+        case .failure(let e): status = .attached; errorMessage = "\(e)"
         }
+        await reloadPage(offset: 0)
+        guard gen == generation else { return }
+        busy = false
     }
+
     public func write(address: UInt64, value: String) async {
         guard let client, !busy else { return }
         busy = true
@@ -101,12 +109,13 @@ public final class MemorySession {
         let err: Error? = await Task.detached {
             do { try client.write(address: address, type: vt, value: value); return nil }
             catch { return error } }.value
-        if gen == generation {
-            errorMessage = err.map { "Write failed: \($0)" }
-            await reloadPage(offset: 0)
-            busy = false
-        }
+        guard gen == generation else { return }
+        errorMessage = err.map { "Write failed: \($0)" }
+        await reloadPage(offset: 0)
+        guard gen == generation else { return }
+        busy = false
     }
+
     public func toggleFreeze(address: UInt64, value: String) async {
         guard let client, !busy else { return }
         busy = true
@@ -116,11 +125,10 @@ public final class MemorySession {
             do { if isFrozen { try client.unfreeze(address: address) }
                  else { try client.freeze(address: address, type: vt, value: value) }
                  return nil } catch { return error } }.value
-        if gen == generation {
-            if let err { errorMessage = "Freeze toggle failed: \(err)" }
-            else { frozen[address] = isFrozen ? nil : value; errorMessage = nil }
-            busy = false
-        }
+        guard gen == generation else { return }
+        if let err { errorMessage = "Freeze toggle failed: \(err)" }
+        else { frozen[address] = isFrozen ? nil : value; errorMessage = nil }
+        busy = false
     }
     public func detach() {
         generation += 1
