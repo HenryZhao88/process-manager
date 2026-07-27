@@ -1,3 +1,5 @@
+import Foundation
+
 public func filterTree(_ nodes: [ProcNode], query: String) -> [ProcNode] {
     let q = query.trimmingCharacters(in: .whitespaces).lowercased()
     if q.isEmpty { return nodes }
