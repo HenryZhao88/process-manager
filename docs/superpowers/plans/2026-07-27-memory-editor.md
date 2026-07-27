@@ -1240,7 +1240,7 @@ git commit -am "docs: memory editor verified end-to-end" --allow-empty
 - Produces: `int pm_parse_bytes(pm_type t, const char *s, unsigned char *out, size_t cap, size_t *len);` — for `PM_STR` copies the UTF-8 bytes; for `PM_BYTES` parses hex (`"deadbeef"` → 4 bytes). Returns 0/‑1.
 - Produces: `uint64_t pm_hash_bytes(const unsigned char *p, size_t len);` — FNV‑1a 64, used as each candidate's `last` so `changed`/`unchanged` work for variable-length data.
 - Produces: `void pm_scan_buffer_bytes(const unsigned char *buf, size_t len, const unsigned char *pat, size_t patlen, void (*cb)(size_t off, uint64_t hash, void *), void *ctx);` — sliding `memcmp` at byte alignment; `cb` gets each match offset and `pm_hash_bytes(match, patlen)`.
-- Behavior: numeric ops (`increased`/`decreased`) on `str`/`bytes` return `ERR op` (already enforced by rejecting them in the handler). `exact` re-scan compares the current bytes to the (stored) pattern; `changed`/`unchanged` compare the current bytes' hash to the stored `last` hash. The session stores `patlen` and the target pattern bytes for rest4scan.
+- Behavior: numeric ops (`increased`/`decreased`) on `str`/`bytes` return `ERR op` (already enforced by rejecting them in the handler). `exact` re-scan compares the current bytes to the (stored) pattern; `changed`/`unchanged` compare the current bytes' hash to the stored `last` hash. The session stores `patlen` and the target pattern bytes for rescan.
 
 - [ ] **Step 1: Add failing tests to `pmscan_test.c`**
 
