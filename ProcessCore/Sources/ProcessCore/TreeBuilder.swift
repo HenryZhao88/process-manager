@@ -9,8 +9,11 @@ public func buildTree(_ snaps: [ProcSnapshot]) -> [ProcNode] {
             childrenByPid[s.ppid, default: []].append(s)
         }
     }
+    var visited = Set<Int32>()
     func node(_ s: ProcSnapshot) -> ProcNode {
+        visited.insert(s.pid)
         let kids = (childrenByPid[s.pid] ?? [])
+            .filter { !visited.contains($0.pid) }   // break cycles / self-parent
             .sorted { ($0.pid, $0.name) < ($1.pid, $1.name) }
             .map(node)
         return ProcNode(snapshot: s, children: kids)
