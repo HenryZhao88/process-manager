@@ -1,6 +1,6 @@
 import Foundation
 
-public final class MemoryClient {
+public final class MemoryClient: Sendable {
     private let ch: HelperChannel
     public init(channel: HelperChannel) { self.ch = channel }
 

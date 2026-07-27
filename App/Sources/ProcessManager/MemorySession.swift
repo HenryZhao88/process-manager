@@ -37,23 +37,34 @@ public final class MemorySession {
     public func firstScan(value: String) async {
         guard let client else { return }
         status = .scanning
-        do {
-            let r = try client.firstScan(type: valueType, value: value)
-            resultCount = r.count; capped = r.capped; status = .attached; errorMessage = nil
-            await loadPage(offset: 0)
-        } catch { status = .attached; errorMessage = "\(error)" }
+        let vt = valueType
+        let result: Result<(count: Int, capped: Bool), Error> =
+            await Task.detached { do { return .success(try client.firstScan(type: vt, value: value)) }
+                                  catch { return .failure(error) } }.value
+        switch result {
+        case .success(let r): resultCount = r.count; capped = r.capped; status = .attached; errorMessage = nil
+        case .failure(let e): status = .attached; errorMessage = "\(e)"
+        }
+        await loadPage(offset: 0)
     }
     public func nextScan(value: String?) async {
         guard let client else { return }
         status = .scanning
-        do {
-            resultCount = try client.nextScan(op: op, value: value); status = .attached; errorMessage = nil
-            await loadPage(offset: 0)
-        } catch { status = .attached; errorMessage = "\(error)" }
+        let op = self.op
+        let result: Result<Int, Error> =
+            await Task.detached { do { return .success(try client.nextScan(op: op, value: value)) }
+                                  catch { return .failure(error) } }.value
+        switch result {
+        case .success(let count): resultCount = count; status = .attached; errorMessage = nil
+        case .failure(let e): status = .attached; errorMessage = "\(e)"
+        }
+        await loadPage(offset: 0)
     }
     public func loadPage(offset: Int) async {
         guard let client else { return }
-        resultPage = (try? client.results(offset: offset, limit: 200)) ?? []
+        let page: [ScanResult] =
+            await Task.detached { (try? client.results(offset: offset, limit: 200)) ?? [] }.value
+        resultPage = page
     }
     public func write(address: UInt64, value: String) async {
         do { try client?.write(address: address, type: valueType, value: value); errorMessage = nil }
