@@ -21,4 +21,19 @@ final class MemorySessionTests: XCTestCase {
         XCTAssertEqual(s.status, .error)
         XCTAssertNotNil(s.errorMessage)
     }
+    func testDetachClosesHelper() {
+        var made: FakeChannel?
+        let s = MemorySession()
+        s.attach(pid: 1, name: "x") { _ in let c = FakeChannel(); made = c; return MemoryClient(channel: c) }
+        s.detach()
+        XCTAssertEqual(s.status, .idle)
+        XCTAssertEqual(made?.closed, true)
+    }
+    func testFailedFreezeSetsErrorNoState() async {
+        let s = MemorySession()
+        s.attach(pid: 1, name: "x") { _ in self.client(["ERR freeze"]) }
+        await s.toggleFreeze(address: 0x1000, value: "5")
+        XCTAssertNil(s.frozen[0x1000])
+        XCTAssertNotNil(s.errorMessage)
+    }
 }

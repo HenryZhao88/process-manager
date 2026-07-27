@@ -51,4 +51,5 @@ public final class MemoryClient {
         try ch.send("unfreeze 0x\(String(address, radix: 16))")
         _ = try expectOK(try ch.recvLine())
     }
+    public func close() { ch.close() }
 }

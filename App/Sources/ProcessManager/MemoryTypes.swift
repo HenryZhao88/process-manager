@@ -28,4 +28,5 @@ public enum MemoryError: Error, Equatable {
 public protocol HelperChannel: Sendable {
     func send(_ line: String) throws
     func recvLine() throws -> String
+    func close()
 }

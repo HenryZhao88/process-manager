@@ -5,8 +5,10 @@ import XCTest
 final class FakeChannel: HelperChannel, @unchecked Sendable {
     var sent: [String] = []
     var toReturn: [String] = []
+    var closed = false
     func send(_ line: String) throws { sent.append(line) }
     func recvLine() throws -> String { toReturn.isEmpty ? "" : toReturn.removeFirst() }
+    func close() { closed = true }
 }
 
 final class MemoryClientTests: XCTestCase {

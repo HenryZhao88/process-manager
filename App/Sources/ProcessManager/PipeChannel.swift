@@ -6,8 +6,10 @@ public final class PipeChannel: HelperChannel, @unchecked Sendable {
     private let stdinPipe = Pipe()
     private let stdoutPipe = Pipe()
     private var buffer = Data()
+    private var isClosed = false
 
     public init(pid: Int32) throws {
+        signal(SIGPIPE, SIG_IGN)
         let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/pmhelper")
         guard FileManager.default.isExecutableFile(atPath: helper.path) else { throw MemoryError.helperMissing }
         proc.executableURL = helper
@@ -20,6 +22,7 @@ public final class PipeChannel: HelperChannel, @unchecked Sendable {
         guard first.hasPrefix("OK") else { throw MemoryError.protocolError(first) }
     }
     public func send(_ line: String) throws {
+        guard !isClosed else { throw MemoryError.protocolError("channel closed") }
         stdinPipe.fileHandleForWriting.write(Data((line + "\n").utf8))
     }
     public func recvLine() throws -> String {
@@ -33,5 +36,11 @@ public final class PipeChannel: HelperChannel, @unchecked Sendable {
         buffer.removeSubrange(...idx)
         return line
     }
-    public func stop() { try? send("quit"); proc.terminate() }
+    public func close() {
+        guard !isClosed else { return }
+        isClosed = true
+        try? stdinPipe.fileHandleForWriting.write(contentsOf: Data("quit\n".utf8))
+        proc.terminate()
+    }
+    deinit { close() }
 }

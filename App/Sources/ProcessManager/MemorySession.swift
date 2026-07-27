@@ -22,6 +22,7 @@ public final class MemorySession {
     public init() {}
 
     public func attach(pid: Int32, name: String, makeClient: (Int32) throws -> MemoryClient) {
+        client?.close()
         do {
             client = try makeClient(pid)
             attachedPID = pid; processName = name; status = .attached; errorMessage = nil
@@ -38,7 +39,7 @@ public final class MemorySession {
         status = .scanning
         do {
             let r = try client.firstScan(type: valueType, value: value)
-            resultCount = r.count; capped = r.capped; status = .attached
+            resultCount = r.count; capped = r.capped; status = .attached; errorMessage = nil
             await loadPage(offset: 0)
         } catch { status = .attached; errorMessage = "\(error)" }
     }
@@ -46,7 +47,7 @@ public final class MemorySession {
         guard let client else { return }
         status = .scanning
         do {
-            resultCount = try client.nextScan(op: op, value: value); status = .attached
+            resultCount = try client.nextScan(op: op, value: value); status = .attached; errorMessage = nil
             await loadPage(offset: 0)
         } catch { status = .attached; errorMessage = "\(error)" }
     }
@@ -55,15 +56,20 @@ public final class MemorySession {
         resultPage = (try? client.results(offset: offset, limit: 200)) ?? []
     }
     public func write(address: UInt64, value: String) async {
-        try? client?.write(address: address, type: valueType, value: value)
+        do { try client?.write(address: address, type: valueType, value: value); errorMessage = nil }
+        catch { errorMessage = "Write failed: \(error)" }
         await loadPage(offset: 0)
     }
     public func toggleFreeze(address: UInt64, value: String) async {
         guard let client else { return }
-        if frozen[address] != nil { try? client.unfreeze(address: address); frozen[address] = nil }
-        else { try? client.freeze(address: address, type: valueType, value: value); frozen[address] = value }
+        do {
+            if frozen[address] != nil { try client.unfreeze(address: address); frozen[address] = nil }
+            else { try client.freeze(address: address, type: valueType, value: value); frozen[address] = value }
+            errorMessage = nil
+        } catch { errorMessage = "Freeze toggle failed: \(error)" }
     }
     public func detach() {
+        client?.close()
         client = nil; attachedPID = nil; status = .idle; resultPage = []; resultCount = 0; frozen = [:]
     }
 }
