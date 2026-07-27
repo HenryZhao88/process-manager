@@ -1,9 +1,11 @@
 #include "pmsession.h"
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 void pm_session_init(pm_session *s, mach_port_t task){
     s->task=task; s->cands=NULL; s->n=0; s->cap=0; s->type=PM_I32;
+    pthread_mutex_init(&s->flock,NULL); s->frozen_n=0; s->fthread_started=0;
 }
 static int push(pm_session *s, uint64_t addr, uint64_t bits){
     if(s->n==s->cap){
@@ -57,6 +59,31 @@ size_t pm_scan_next(pm_session *s, pm_op op, uint64_t target){
     }
     s->n=w; return s->n;
 }
+static void *freeze_loop(void *arg){
+    pm_session *s=arg;
+    for(;;){
+        pthread_mutex_lock(&s->flock);
+        for(int i=0;i<s->frozen_n;i++) if(s->frozen[i].active){
+            int sz=pm_type_size(s->frozen[i].type);
+            pm_write(s->task, s->frozen[i].addr, &s->frozen[i].bits, sz);
+        }
+        pthread_mutex_unlock(&s->flock);
+        usleep(100000); // 10 Hz
+    }
+    return NULL;
+}
+void pm_freeze(pm_session *s, uint64_t addr, pm_type t, uint64_t bits){
+    pthread_mutex_lock(&s->flock);
+    if(!s->fthread_started){ s->fthread_started=1; pthread_create(&s->fthread,NULL,freeze_loop,s); }
+    for(int i=0;i<s->frozen_n;i++) if(s->frozen[i].addr==addr){ s->frozen[i]=(pm_frozen){addr,t,bits,1}; pthread_mutex_unlock(&s->flock); return; }
+    if(s->frozen_n<256) s->frozen[s->frozen_n++]=(pm_frozen){addr,t,bits,1};
+    pthread_mutex_unlock(&s->flock);
+}
+void pm_unfreeze(pm_session *s, uint64_t addr){
+    pthread_mutex_lock(&s->flock);
+    for(int i=0;i<s->frozen_n;i++) if(s->frozen[i].addr==addr) s->frozen[i].active=0;
+    pthread_mutex_unlock(&s->flock);
+}
 int pm_handle_line(pm_session *s, const char *line, FILE *out){
     char cmd[16]={0}, a[16]={0}, b[64]={0}, c[64]={0};
     int nf = sscanf(line, "%15s %15s %63s %63s", cmd, a, b, c);
@@ -101,5 +128,12 @@ int pm_handle_line(pm_session *s, const char *line, FILE *out){
         for(size_t i=0;i<s->n;i++) if(s->cands[i].addr==addr) s->cands[i].last=bits;
         fprintf(out,"OK\n"); return 0;
     }
+    if(!strcmp(cmd,"freeze")){
+        uint64_t addr=strtoull(a,0,16); pm_type t;
+        if(pm_parse_type(b,&t)!=0){ fprintf(out,"ERR type\n"); return 0; }
+        uint64_t bits; if(pm_parse_number(t,c,&bits)!=0){ fprintf(out,"ERR value\n"); return 0; }
+        pm_freeze(s,addr,t,bits); fprintf(out,"OK\n"); return 0;
+    }
+    if(!strcmp(cmd,"unfreeze")){ pm_unfreeze(s, strtoull(a,0,16)); fprintf(out,"OK\n"); return 0; }
     fprintf(out,"ERR cmd\n"); return 0;
 }

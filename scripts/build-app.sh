@@ -19,7 +19,8 @@ cp "$BIN_SRC" "$APP/Contents/MacOS/ProcessManager"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
 echo "==> Compiling setuid helper (pmhelper)…"
-cc -O2 -Wall -o "$APP/Contents/Helpers/pmhelper" helper/pmhelper.c
+cc -O2 -Wall -o "$APP/Contents/Helpers/pmhelper" \
+  helper/pmhelper.c helper/pmsession.c helper/pmscan.c helper/pmmem.c
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

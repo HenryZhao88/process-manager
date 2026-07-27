@@ -34,6 +34,18 @@ int main(void){
     pm_handle_line(&s, w, out); fflush(out);
     assert(strncmp(buf,"OK",2)==0);
     assert(target==999);
+
+    // freeze: lock target at 4242, mutate it, confirm the freeze thread restores it.
+    char fz[160]; snprintf(fz,sizeof fz,"freeze 0x%llx i32 4242",(unsigned long long)(uint64_t)&target);
+    rewind(out); memset(buf,0,sizeof buf); pm_handle_line(&s, fz, out); fflush(out);
+    assert(strncmp(buf,"OK",2)==0);
+    target = 0;
+    usleep(300000); // 0.3s — freeze thread (10Hz) should have re-written it
+    assert(target==4242);
+    char uf[160]; snprintf(uf,sizeof uf,"unfreeze 0x%llx",(unsigned long long)(uint64_t)&target);
+    rewind(out); memset(buf,0,sizeof buf); pm_handle_line(&s, uf, out); fflush(out);
+    assert(strncmp(buf,"OK",2)==0);
+
     fclose(out);
     printf("pmsession_test OK\n");
     return 0;
