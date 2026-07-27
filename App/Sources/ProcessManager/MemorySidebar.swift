@@ -6,6 +6,9 @@ struct MemorySidebar: View {
     let store: ProcessStore
     @State private var value = ""
     @State private var limitText = "1000000"
+    @State private var selectedAddress: UInt64?
+    @State private var pageOffset = 0
+    @State private var editValue = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -22,6 +25,14 @@ struct MemorySidebar: View {
             if session.attachedPID != nil {
                 Divider()
                 scanControls
+                Divider()
+                resultsList
+                Divider()
+                editControls
+                if !session.frozen.isEmpty {
+                    Divider()
+                    frozenList
+                }
             }
             Spacer()
         }
@@ -38,7 +49,7 @@ struct MemorySidebar: View {
 
             HStack {
                 TextField("Value", text: $value)
-                Button("First Scan") { Task { await session.firstScan(value: value) } }
+                Button("First Scan") { Task { await session.firstScan(value: value); pageOffset = 0 } }
                     .disabled(session.status == .scanning)
             }
 
@@ -51,7 +62,7 @@ struct MemorySidebar: View {
                     }
                 }
             }
-            Button("Next Scan") { Task { await session.nextScan(value: session.op == .exact ? value : nil) } }
+            Button("Next Scan") { Task { await session.nextScan(value: session.op == .exact ? value : nil); pageOffset = 0 } }
                 .disabled(session.status == .scanning || (!session.valueType.isNumeric && (session.op == .increased || session.op == .decreased)))
 
             Divider()
@@ -68,6 +79,80 @@ struct MemorySidebar: View {
 
             Text("\(session.resultCount) results" + (session.capped ? " (capped — may miss target)" : ""))
                 .font(.caption)
+        }
+    }
+
+    private var resultsList: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            List(session.resultPage, selection: $selectedAddress) { result in
+                HStack {
+                    Text(String(format: "0x%llx", result.address))
+                        .font(.system(.body, design: .monospaced))
+                    Spacer()
+                    Text(result.value)
+                }
+                .tag(result.address)
+            }
+            .frame(minHeight: 150, maxHeight: 300)
+            .onChange(of: selectedAddress) { _, newValue in
+                editValue = session.resultPage.first(where: { $0.address == newValue })?.value ?? ""
+            }
+
+            HStack {
+                Button("Prev") { changePage(by: -200) }
+                    .disabled(pageOffset <= 0)
+                Text(pageLabel)
+                    .font(.caption)
+                Button("Next") { changePage(by: 200) }
+                    .disabled(pageOffset + 200 >= session.resultCount)
+            }
+        }
+    }
+
+    private var pageLabel: String {
+        guard session.resultCount > 0 else { return "0 results" }
+        let upper = min(pageOffset + session.resultPage.count, session.resultCount)
+        return "showing \(pageOffset + 1)–\(upper) of \(session.resultCount)"
+    }
+
+    private func changePage(by delta: Int) {
+        let newOffset = max(0, min(pageOffset + delta, max(0, session.resultCount - 1)))
+        pageOffset = newOffset
+        Task { await session.loadPage(offset: pageOffset) }
+    }
+
+    private var editControls: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let sel = selectedAddress {
+                Text("Selected: " + String(format: "0x%llx", sel)).font(.caption)
+                HStack {
+                    TextField("Value", text: $editValue)
+                    Button("Write") { Task { await session.write(address: sel, value: editValue); pageOffset = 0 } }
+                    Toggle("Freeze", isOn: Binding(
+                        get: { session.frozen[sel] != nil },
+                        set: { _ in Task { await session.toggleFreeze(address: sel, value: editValue) } }
+                    ))
+                }
+            } else {
+                Text("Select a result to edit").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var frozenList: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Frozen").font(.caption).bold()
+            ForEach(session.frozen.sorted(by: { $0.key < $1.key }), id: \.key) { address, frozenValue in
+                HStack {
+                    Text(String(format: "0x%llx", address))
+                        .font(.system(.caption, design: .monospaced))
+                    Text(frozenValue).font(.caption)
+                    Spacer()
+                    Button("Unfreeze") {
+                        Task { await session.toggleFreeze(address: address, value: frozenValue) }
+                    }
+                }
+            }
         }
     }
 
