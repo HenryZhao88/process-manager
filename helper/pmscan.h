@@ -13,4 +13,8 @@ int pm_parse_number(pm_type t, const char *s, uint64_t *bits);
 int pm_format_number(pm_type t, uint64_t bits, char *buf, size_t n);
 int pm_match(pm_type t, pm_op op, uint64_t cur, uint64_t prev, uint64_t target);
 
+typedef void (*pm_hit_cb)(size_t offset, uint64_t bits, void *ctx);
+void pm_scan_buffer(const unsigned char *buf, size_t len, pm_type t, uint64_t target,
+                    pm_hit_cb cb, void *ctx);
+
 #endif

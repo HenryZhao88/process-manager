@@ -8,6 +8,9 @@ static uint64_t bits_f32(float v){ uint64_t b=0; memcpy(&b,&v,4); return b; }
 static uint64_t bits_i64(int64_t v){ uint64_t b=0; memcpy(&b,&v,8); return b; }
 static uint64_t bits_f64(double v){ uint64_t b=0; memcpy(&b,&v,8); return b; }
 
+struct acc_s { size_t hits[8]; int n; };
+void collect(size_t off, uint64_t bits, void *ctx){ (void)bits; struct acc_s *a=ctx; a->hits[a->n++]=off; }
+
 int main(void){
     pm_type t; assert(pm_parse_type("i32",&t)==0 && t==PM_I32);
     pm_op op; assert(pm_parse_op("increased",&op)==0 && op==PM_INCREASED);
@@ -44,6 +47,15 @@ int main(void){
     // wider types
     assert(pm_parse_number(PM_I64,"-9000000000",&junk)==0 && junk==bits_i64(-9000000000LL));
     assert(pm_match(PM_F64,PM_INCREASED, bits_f64(2.0), bits_f64(1.0), 0)==1);
+
+    // buffer scan
+    int32_t arr[5] = {7, 100, 3, 100, 42};
+    struct acc_s acc = {{0},0};
+    extern void collect(size_t off, uint64_t bits, void *ctx);
+    pm_scan_buffer((unsigned char*)arr, sizeof arr, PM_I32, bits_i32(100), collect, &acc);
+    assert(acc.n==2);
+    assert(acc.hits[0]==4 && acc.hits[1]==12); // byte offsets of the two 100s
+    printf("pm_scan_buffer OK\n");
     printf("pmscan_test OK\n");
     return 0;
 }

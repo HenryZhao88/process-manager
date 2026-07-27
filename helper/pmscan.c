@@ -64,3 +64,12 @@ int pm_match(pm_type t, pm_op op, uint64_t cur, uint64_t prev, uint64_t target){
     }
     return 0;
 }
+void pm_scan_buffer(const unsigned char *buf, size_t len, pm_type t, uint64_t target,
+                    pm_hit_cb cb, void *ctx){
+    int sz = pm_type_size(t);
+    if(sz<=0) return;
+    for(size_t off=0; off+(size_t)sz<=len; off+=sz){
+        uint64_t cur=0; memcpy(&cur, buf+off, sz);
+        if(pm_match(t, PM_EXACT, cur, 0, target)) cb(off, cur, ctx);
+    }
+}
