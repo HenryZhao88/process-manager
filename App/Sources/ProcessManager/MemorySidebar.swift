@@ -37,6 +37,7 @@ struct MemorySidebar: View {
             Spacer()
         }
         .padding(10)
+        .onChange(of: session.valueType) { selectedAddress = nil; editValue = "" }
     }
 
     private var scanControls: some View {
@@ -49,7 +50,10 @@ struct MemorySidebar: View {
 
             HStack {
                 TextField("Value", text: $value)
-                Button("First Scan") { Task { await session.firstScan(value: value); pageOffset = 0 } }
+                Button("First Scan") {
+                    Task { await session.firstScan(value: value); pageOffset = 0 }
+                    selectedAddress = nil; editValue = ""
+                }
                     .disabled(session.status == .scanning)
             }
 
@@ -62,7 +66,10 @@ struct MemorySidebar: View {
                     }
                 }
             }
-            Button("Next Scan") { Task { await session.nextScan(value: session.op == .exact ? value : nil); pageOffset = 0 } }
+            Button("Next Scan") {
+                Task { await session.nextScan(value: session.op == .exact ? value : nil); pageOffset = 0 }
+                selectedAddress = nil; editValue = ""
+            }
                 .disabled(session.status == .scanning || (!session.valueType.isNumeric && (session.op == .increased || session.op == .decreased)))
 
             Divider()

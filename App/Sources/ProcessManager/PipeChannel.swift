@@ -23,7 +23,7 @@ public final class PipeChannel: HelperChannel, @unchecked Sendable {
     }
     public func send(_ line: String) throws {
         guard !isClosed else { throw MemoryError.protocolError("channel closed") }
-        stdinPipe.fileHandleForWriting.write(Data((line + "\n").utf8))
+        try stdinPipe.fileHandleForWriting.write(contentsOf: Data((line + "\n").utf8))
     }
     public func recvLine() throws -> String {
         while !buffer.contains(0x0A) {

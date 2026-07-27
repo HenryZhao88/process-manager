@@ -122,12 +122,14 @@ static void *freeze_loop(void *arg){
     }
     return NULL;
 }
-void pm_freeze(pm_session *s, uint64_t addr, pm_type t, uint64_t bits){
+int pm_freeze(pm_session *s, uint64_t addr, pm_type t, uint64_t bits){
     pthread_mutex_lock(&s->flock);
     if(!s->fthread_started){ s->fthread_started=1; pthread_create(&s->fthread,NULL,freeze_loop,s); }
-    for(int i=0;i<s->frozen_n;i++) if(s->frozen[i].addr==addr){ s->frozen[i]=(pm_frozen){addr,t,bits,1}; pthread_mutex_unlock(&s->flock); return; }
-    if(s->frozen_n<256) s->frozen[s->frozen_n++]=(pm_frozen){addr,t,bits,1};
+    for(int i=0;i<s->frozen_n;i++) if(s->frozen[i].addr==addr){ s->frozen[i]=(pm_frozen){addr,t,bits,1}; pthread_mutex_unlock(&s->flock); return 1; }
+    if(s->frozen_n>=256){ pthread_mutex_unlock(&s->flock); return 0; }
+    s->frozen[s->frozen_n++]=(pm_frozen){addr,t,bits,1};
     pthread_mutex_unlock(&s->flock);
+    return 1;
 }
 void pm_unfreeze(pm_session *s, uint64_t addr){
     pthread_mutex_lock(&s->flock);
@@ -209,7 +211,8 @@ int pm_handle_line(pm_session *s, const char *line, FILE *out){
         uint64_t addr=strtoull(a,0,16); pm_type t;
         if(pm_parse_type(b,&t)!=0){ fprintf(out,"ERR type\n"); return 0; }
         uint64_t bits; if(pm_parse_number(t,c,&bits)!=0){ fprintf(out,"ERR value\n"); return 0; }
-        pm_freeze(s,addr,t,bits); fprintf(out,"OK\n"); return 0;
+        if(pm_freeze(s,addr,t,bits)) fprintf(out,"OK\n"); else fprintf(out,"ERR frozenfull\n");
+        return 0;
     }
     if(!strcmp(cmd,"unfreeze")){ pm_unfreeze(s, strtoull(a,0,16)); fprintf(out,"OK\n"); return 0; }
     fprintf(out,"ERR cmd\n"); return 0;

@@ -45,4 +45,13 @@ final class MemorySessionTests: XCTestCase {
         XCTAssertEqual(ch.sent.first { $0.hasPrefix("scan first") }, "scan first i32 7 1000")
         XCTAssertTrue(s.capped)
     }
+    func testReattachResetsFrozenAndCapped() async {
+        let s = MemorySession()
+        s.attach(pid: 1, name: "a") { _ in self.client(["OK"]) }
+        await s.toggleFreeze(address: 0x10, value: "5")
+        XCTAssertEqual(s.frozen[0x10], "5")
+        s.attach(pid: 2, name: "b") { _ in self.client([]) }
+        XCTAssertTrue(s.frozen.isEmpty)
+        XCTAssertEqual(s.attachedPID, 2)
+    }
 }

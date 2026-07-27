@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import AppKit
 
 @MainActor
 @Observable
@@ -20,15 +21,24 @@ public final class MemorySession {
 
     private var client: MemoryClient?
     private var busy = false
-    public init() {}
+    private var generation = 0
+
+    public init() {
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
+                                               object: nil, queue: nil) { [weak self] _ in
+            MainActor.assumeIsolated { self?.detach() }
+        }
+    }
 
     public func attach(pid: Int32, name: String, makeClient: (Int32) throws -> MemoryClient) {
+        generation += 1
         client?.close()
+        frozen = [:]; capped = false; resultCount = 0; resultPage = []
         do {
             client = try makeClient(pid)
             attachedPID = pid; processName = name; status = .attached; errorMessage = nil
-            resultCount = 0; resultPage = []
         } catch {
+            client = nil
             status = .error
             errorMessage = (error as? MemoryError) == .attachFailed
                 ? "Protected process — editing its memory requires disabling SIP."
@@ -49,59 +59,74 @@ public final class MemorySession {
     public func firstScan(value: String) async {
         guard let client, !busy else { return }
         busy = true
+        let gen = generation
         status = .scanning
         let vt = valueType
         let lim = limitEnabled ? limit : 0
         let result: Result<(count: Int, capped: Bool), Error> =
             await Task.detached { do { return .success(try client.firstScan(type: vt, value: value, limit: lim)) }
                                   catch { return .failure(error) } }.value
-        switch result {
-        case .success(let r): resultCount = r.count; capped = r.capped; status = .attached; errorMessage = nil
-        case .failure(let e): status = .attached; errorMessage = "\(e)"
+        if gen == generation {
+            switch result {
+            case .success(let r): resultCount = r.count; capped = r.capped; status = .attached; errorMessage = nil
+            case .failure(let e): status = .attached; errorMessage = "\(e)"
+            }
+            await reloadPage(offset: 0)
+            busy = false
         }
-        await reloadPage(offset: 0)
-        busy = false
     }
     public func nextScan(value: String?) async {
         guard let client, !busy else { return }
         busy = true
+        let gen = generation
         status = .scanning
         let op = self.op; let v = value
         let result: Result<Int, Error> =
             await Task.detached { do { return .success(try client.nextScan(op: op, value: v)) }
                                   catch { return .failure(error) } }.value
-        switch result {
-        case .success(let n): resultCount = n; status = .attached; errorMessage = nil
-        case .failure(let e): status = .attached; errorMessage = "\(e)"
+        if gen == generation {
+            switch result {
+            case .success(let n): resultCount = n; status = .attached; errorMessage = nil
+            case .failure(let e): status = .attached; errorMessage = "\(e)"
+            }
+            await reloadPage(offset: 0)
+            busy = false
         }
-        await reloadPage(offset: 0)
-        busy = false
     }
     public func write(address: UInt64, value: String) async {
         guard let client, !busy else { return }
         busy = true
+        let gen = generation
         let vt = valueType
         let err: Error? = await Task.detached {
             do { try client.write(address: address, type: vt, value: value); return nil }
             catch { return error } }.value
-        errorMessage = err.map { "Write failed: \($0)" }
-        await reloadPage(offset: 0)
-        busy = false
+        if gen == generation {
+            errorMessage = err.map { "Write failed: \($0)" }
+            await reloadPage(offset: 0)
+            busy = false
+        }
     }
     public func toggleFreeze(address: UInt64, value: String) async {
         guard let client, !busy else { return }
         busy = true
+        let gen = generation
         let vt = valueType; let isFrozen = frozen[address] != nil
         let err: Error? = await Task.detached {
             do { if isFrozen { try client.unfreeze(address: address) }
                  else { try client.freeze(address: address, type: vt, value: value) }
                  return nil } catch { return error } }.value
-        if let err { errorMessage = "Freeze toggle failed: \(err)" }
-        else { frozen[address] = isFrozen ? nil : value; errorMessage = nil }
-        busy = false
+        if gen == generation {
+            if let err { errorMessage = "Freeze toggle failed: \(err)" }
+            else { frozen[address] = isFrozen ? nil : value; errorMessage = nil }
+            busy = false
+        }
     }
     public func detach() {
+        generation += 1
+        busy = false
         client?.close()
-        client = nil; attachedPID = nil; status = .idle; resultPage = []; resultCount = 0; frozen = [:]
+        client = nil; attachedPID = nil; status = .idle
+        resultPage = []; resultCount = 0; frozen = [:]; capped = false; errorMessage = nil
     }
 }
