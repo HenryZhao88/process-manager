@@ -1072,7 +1072,7 @@ git add -A && git commit -m "feat: process tree search/filter"
 
 **Interfaces:**
 - Consumes: `Killer`, `DirectKiller`, `KillSignal`, `KillError`, `isOwnUser`.
-- Produces: `@MainActor final class KillCoordinator` with `var lastError: String?` and `func kill(_ snapshot: ProcSnapshot, signal: KillSignal) async`. For Slice 1 Phase B it uses `DirectKiller`; Task 15 swaps in helper routing.
+- Produces: `@MainActor final class KillCoordinator` with `var lastError: String?` and `func kill(_ snapshot: ProcSnapshot, signal: KillSignal) async`. Uses `DirectKiller` (`kill(2)`). Because the app runs as root (Phase C, setuid launcher), `kill(2)` succeeds for ANY process — no ownership branching or helper routing is needed. A `permissionDenied` can still occur while developing before the setuid step is applied, so the message points the user at the install step.
 
 - [ ] **Step 1: Write `KillCoordinator.swift`**
 
@@ -1090,7 +1090,7 @@ final class KillCoordinator {
             try await direct.terminate(pid: snapshot.pid, signal: signal)
             lastError = nil
         } catch KillError.permissionDenied {
-            lastError = "Permission denied killing \(snapshot.name) (\(snapshot.pid)). A root helper is required (Task 15)."
+            lastError = "Permission denied killing \(snapshot.name) (\(snapshot.pid)). The app must run as root — apply the setuid install step (Task 12)."
         } catch KillError.noSuchProcess {
             lastError = nil // already gone
         } catch {
@@ -1127,276 +1127,146 @@ git add -A && git commit -m "feat: context-menu terminate/kill for own-user proc
 
 ---
 
-## Phase C — Root helper + full kill (any process)
+## Phase C — Run the whole app as root (setuid launcher)
 
-### Task 12: XPC protocol + helper executable
+> **Design decision (user-chosen):** the entire app process runs as `root` via a
+> setuid-root main executable, so `kill(2)`, and later `task_for_pid` /
+> `mach_vm_*`, succeed against ANY process with no privilege brokering. There is
+> **no** XPC helper, no `SMAppService`, no signature validation. This trades
+> robustness and security for simplicity — it is a personal-machine power tool,
+> launched by clicking a normal Dock icon. These tasks need the Xcode GUI (to
+> build the `.app`) and a one-time `sudo` install step, so they are manual
+> checkpoints done with the user.
+
+### Task 12: setuid-root launcher + install script
 
 **Files:**
-- Create: `ProcessManagerHelper/` target (Xcode: macOS Command Line Tool, product name `com.processmanager.helper`)
-- Create: `Shared/HelperProtocol.swift` (added to both app and helper targets)
-- Create: `ProcessManagerHelper/main.swift`
-- Create: `ProcessManagerHelper/HelperService.swift`
+- Create: `scripts/install.sh`
+- Modify: `ProcessManager.xcodeproj` signing/capabilities — **App Sandbox OFF**,
+  **Hardened Runtime OFF** (it conflicts with setuid), signing = "Sign to Run
+  Locally" (ad-hoc) or your Developer ID. Leave it a normal app (do **not** set
+  `LSUIElement`) so it appears in the Dock, not as a menu-bar item.
+- Modify: `ProcessManager/ProcessManagerApp.swift` (temporary euid indicator).
 
 **Interfaces:**
-- Produces: `@objc protocol HelperProtocol { func terminate(pid: Int32, signal: Int32, reply: @escaping (Bool, String?) -> Void) }`
-- Produces: a Mach-service XPC listener named `com.processmanager.helper`.
+- Produces: an installed `/Applications/ProcessManager.app` whose main
+  executable is owned by `root:wheel` with the setuid bit, so clicking the Dock
+  icon launches the whole app with `geteuid() == 0`.
 
-- [ ] **Step 1: Create the helper target**
+**Mechanism:** macOS honors the setuid bit on a Mach-O executable regardless of
+who launches it (including LaunchServices from the Dock), as long as the volume
+is not `nosuid` and the file isn't quarantined/translocated. The app is launched
+inside your GUI session, so it keeps its WindowServer connection (the window
+renders) while running with `euid 0`.
 
-Xcode → File → New → Target → macOS → Command Line Tool, name `com.processmanager.helper`. Set its bundle id to `com.processmanager.helper`.
+- [ ] **Step 1: Configure signing/capabilities in Xcode**
 
-- [ ] **Step 2: Write `Shared/HelperProtocol.swift` (membership: app + helper)**
+In the `ProcessManager` target: Signing & Capabilities → remove **App Sandbox**
+if present; set **Hardened Runtime** to off; Signing Certificate = "Sign to Run
+Locally" (or Developer ID). Confirm `Info.plist` has no `LSUIElement` key.
 
+- [ ] **Step 2: Add a temporary euid indicator to the UI**
+
+In `ContentView`, add near the top of the window:
 ```swift
-import Foundation
-
-@objc public protocol HelperProtocol {
-    func terminate(pid: Int32, signal: Int32, reply: @escaping (Bool, String?) -> Void)
-}
-
-public let helperMachServiceName = "com.processmanager.helper"
+Text("euid: \(geteuid())")
+    .font(.caption).foregroundStyle(geteuid() == 0 ? .green : .red)
 ```
+(Remove after verifying; it's a launch-privilege sanity check.)
 
-- [ ] **Step 3: Write `HelperService.swift`**
-
-```swift
-import Foundation
-
-final class HelperService: NSObject, HelperProtocol, NSXPCListenerDelegate {
-    func terminate(pid: Int32, signal: Int32, reply: @escaping (Bool, String?) -> Void) {
-        if kill(pid, signal) == 0 { reply(true, nil); return }
-        reply(false, String(cString: strerror(errno)))
-    }
-
-    func listener(_ listener: NSXPCListener, shouldAcceptNewConnection c: NSXPCConnection) -> Bool {
-        // Signature validation added in Task 13.
-        c.exportedInterface = NSXPCInterface(with: HelperProtocol.self)
-        c.exportedObject = self
-        c.resume()
-        return true
-    }
-}
-```
-
-- [ ] **Step 4: Write `main.swift`**
-
-```swift
-import Foundation
-
-let delegate = HelperService()
-let listener = NSXPCListener(machServiceName: helperMachServiceName)
-listener.delegate = delegate
-listener.resume()
-RunLoop.main.run()
-```
-
-- [ ] **Step 5: Build the helper**
-
-Run: `xcodebuild -project ProcessManager.xcodeproj -scheme com.processmanager.helper -destination 'platform=macOS' build`
-Expected: BUILD SUCCEEDED.
-
-- [ ] **Step 6: Commit**
+- [ ] **Step 3: Write `scripts/install.sh`**
 
 ```bash
-git add -A && git commit -m "feat: root helper XPC service (terminate)"
+#!/bin/bash
+set -euo pipefail
+APP="/Applications/ProcessManager.app"
+BIN="$APP/Contents/MacOS/ProcessManager"
+
+# 1. Build the Release app (Xcode toolchain).
+xcodebuild -project ProcessManager.xcodeproj -scheme ProcessManager \
+  -configuration Release -destination 'platform=macOS' \
+  -derivedDataPath build
+
+# 2. Install into /Applications.
+rm -rf "$APP"
+cp -R "build/Build/Products/Release/ProcessManager.app" "$APP"
+
+# 3. Clear quarantine so the setuid bit is honored (avoids App Translocation).
+xattr -dr com.apple.quarantine "$APP" || true
+
+# 4. Make the main executable setuid root (prompts for your password once).
+sudo chown root:wheel "$BIN"
+sudo chmod 4755 "$BIN"
+
+echo "Installed. Click ProcessManager in the Dock — it launches as root (euid 0)."
 ```
+Then `chmod +x scripts/install.sh`.
 
----
+- [ ] **Step 4: Manual verification**
 
-### Task 13: Helper validates the calling client's code signature
-
-**Files:**
-- Modify: `ProcessManagerHelper/HelperService.swift`
-- Create: `ProcessManagerHelper/CodeSignatureCheck.swift`
-
-**Interfaces:**
-- Produces: `func connectionIsTrusted(_ connection: NSXPCConnection) -> Bool` — obtains the peer `audit_token`, builds a `SecCode` via `SecCodeCreateWithXPCMessage`/`SecCodeCopyGuestWithAttributes` using the token, and validates it against a requirement string pinning the same team identifier and a `com.processmanager.*` identifier.
-
-- [ ] **Step 1: Write `CodeSignatureCheck.swift`**
-
-```swift
-import Foundation
-import Security
-
-// Replace TEAMID with your Developer Team ID (or the self-signed cert's identifier).
-private let requirementString =
-    "identifier \"com.processmanager.app\" and certificate leaf[subject.OU] = \"TEAMID\""
-
-func connectionIsTrusted(_ connection: NSXPCConnection) -> Bool {
-    var token = connection.auditToken
-    let tokenData = Data(bytes: &token, count: MemoryLayout<audit_token_t>.size)
-    let attrs = [kSecGuestAttributeAudit: tokenData] as CFDictionary
-
-    var code: SecCode?
-    guard SecCodeCopyGuestWithAttributes(nil, attrs, [], &code) == errSecSuccess,
-          let code else { return false }
-
-    var requirement: SecRequirement?
-    guard SecRequirementCreateWithString(requirementString as CFString, [], &requirement) == errSecSuccess,
-          let requirement else { return false }
-
-    return SecCodeCheckValidity(code, [], requirement) == errSecSuccess
-}
-```
-
-- [ ] **Step 2: Enforce it in the listener**
-
-In `HelperService.listener(_:shouldAcceptNewConnection:)`, add as the first line:
-```swift
-guard connectionIsTrusted(c) else { return false }
-```
-
-- [ ] **Step 3: Note on `auditToken`**
-
-`NSXPCConnection.auditToken` is available but declared private in older headers; expose it via a small bridging category if the compiler rejects it:
-```swift
-// ProcessManagerHelper/NSXPCConnection+Audit.swift
-import Foundation
-extension NSXPCConnection { @objc var auditToken: audit_token_t { self.value(forKey: "auditToken") as! audit_token_t } }
-```
-(If the direct property compiles, skip this file.)
-
-- [ ] **Step 4: Build**
-
-Run: `xcodebuild -project ProcessManager.xcodeproj -scheme com.processmanager.helper -destination 'platform=macOS' build`
-Expected: BUILD SUCCEEDED.
+Run `./scripts/install.sh` (enter your password at the `sudo` prompt). Click the
+ProcessManager icon in the Dock.
+Expected: the window opens and renders normally, and the euid label shows
+**euid: 0** in green. If it shows a non-zero euid, the setuid step didn't take —
+re-check volume mount options / quarantine.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add -A && git commit -m "feat: helper validates caller code signature before acting"
+git add scripts/install.sh ProcessManager
+git commit -m "feat: setuid-root launcher + install script (whole app runs as root)"
 ```
+
+**Fragility to expect (by design):** rebuilding resets the executable's
+ownership — re-run `install.sh` after every build. macOS updates or signing
+changes can require re-running it. The app now runs entirely as root, a large
+attack surface — acceptable for a personal tool, not for distribution.
 
 ---
 
-### Task 14: Register the helper via SMAppService + bundle embedding + signing
+### Task 13: Verify full kill of any process as root
 
 **Files:**
-- Create: `ProcessManager/Resources/com.processmanager.helper.plist` (launchd daemon plist)
-- Modify: `ProcessManager.xcodeproj` build phases (copy helper into `Contents/Library/LaunchDaemons` layout, copy plist), signing settings.
-- Create: `ProcessManager/HelperInstaller.swift`
+- Modify (only if validation surfaces a bug): `ProcessManager/KillCoordinator.swift`
 
 **Interfaces:**
-- Produces: `enum HelperInstaller { static func status() -> SMAppService.Status; static func register() throws; static func unregister() throws }` keyed on the daemon plist name.
+- Consumes: the running setuid-root app + `KillCoordinator`/`DirectKiller` from
+  Tasks 7 and 11. No new production types.
 
-- [ ] **Step 1: Write the daemon plist `com.processmanager.helper.plist`**
+Because the whole app is root, `DirectKiller` (`kill(2)`) already terminates ANY
+process — there is nothing to route and no helper to build. This task is the
+end-to-end validation that the setuid launch actually delivers full-kill power.
 
-```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>Label</key><string>com.processmanager.helper</string>
-  <key>BundleProgram</key><string>Contents/MacOS/com.processmanager.helper</string>
-  <key>MachServices</key><dict><key>com.processmanager.helper</key><true/></dict>
-</dict></plist>
-```
+- [ ] **Step 1: Confirm no dead helper references remain**
 
-- [ ] **Step 2: Embed helper + plist in the app bundle**
+Grep the app sources for `XPC`, `SMAppService`, `HelperProtocol`, `HelperKiller`
+— expect **no matches** (the helper was never built). Remove any stray reference
+if found.
 
-Add a Copy Files build phase copying the helper executable to `Contents/MacOS/`, and place the plist so `SMAppService.daemon(plistName:)` can find it (bundle `Contents/Library/LaunchDaemons/com.processmanager.helper.plist`). Set both app and helper to sign with the same Team (Developer ID or self-signed) so the requirement in Task 13 matches; replace `TEAMID` in `CodeSignatureCheck.swift` with the real value.
+- [ ] **Step 2: Manual verification — kill a root process**
 
-- [ ] **Step 3: Write `HelperInstaller.swift`**
+With the app installed setuid-root and launched from the Dock: in a terminal run
+`sudo sleep 600 &`. Find that `sleep` (uid root) in the tree, right-click →
+**Kill (SIGKILL)**.
+Expected: it disappears within ~2 refreshes, no permission-denied alert.
 
-```swift
-import ServiceManagement
+- [ ] **Step 3: Manual verification — kill a normal process**
 
-enum HelperInstaller {
-    private static let plistName = "com.processmanager.helper.plist"
-    static func status() -> SMAppService.Status { SMAppService.daemon(plistName: plistName).status }
-    static func register() throws { try SMAppService.daemon(plistName: plistName).register() }
-    static func unregister() throws { try SMAppService.daemon(plistName: plistName).unregister() }
-}
-```
+Run `sleep 600 &` (your user). Kill it from the app the same way.
+Expected: dies cleanly.
 
-- [ ] **Step 4: Add install UI**
+- [ ] **Step 4: Confirm the dev-mode signal**
 
-In `ContentView`, on appear check `HelperInstaller.status()`. If not `.enabled`, show a banner "Root helper not installed" with an "Install" button calling `try HelperInstaller.register()`, and instruct the user to approve it in System Settings → General → Login Items → Allow in the background.
+Launch the app directly from Xcode / `xcodebuild` (runs as your user, NOT root)
+and try to kill a root process.
+Expected: the `permissionDenied` alert appears, pointing at the setuid install
+step — confirming the message wired in Task 11 is correct.
 
-- [ ] **Step 5: Manual verification**
-
-Build & run, click Install, approve in Login Items. Confirm `HelperInstaller.status() == .enabled` (log it).
-Run: `sudo launchctl list | grep com.processmanager.helper`
-Expected: the daemon is listed.
-
-- [ ] **Step 6: Commit**
+- [ ] **Step 5: Remove the temporary euid label (Task 12 Step 2) and commit**
 
 ```bash
-git add -A && git commit -m "feat: register root helper via SMAppService"
-```
-
----
-
-### Task 15: Route root/other-user kills through the helper + EPERM retry
-
-**Files:**
-- Create: `ProcessManager/HelperKiller.swift`
-- Modify: `ProcessManager/KillCoordinator.swift`
-
-**Interfaces:**
-- Consumes: `HelperProtocol`, `helperMachServiceName`, `Killer`, `KillError`, `isOwnUser`.
-- Produces: `struct HelperKiller: Killer` — opens an `NSXPCConnection(machServiceName:options:.privileged)`, calls `terminate`, maps failures to `KillError`.
-- Modifies `KillCoordinator.kill` so that: own-user → `DirectKiller`; non-own-user → `HelperKiller`; and a `DirectKiller` `.permissionDenied` transparently retries via `HelperKiller`.
-
-- [ ] **Step 1: Write `HelperKiller.swift`**
-
-```swift
-import Foundation
-import ProcessCore
-
-struct HelperKiller: Killer {
-    func terminate(pid: Int32, signal: KillSignal) async throws {
-        let conn = NSXPCConnection(machServiceName: helperMachServiceName, options: .privileged)
-        conn.remoteObjectInterface = NSXPCInterface(with: HelperProtocol.self)
-        conn.resume()
-        defer { conn.invalidate() }
-
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            guard let proxy = conn.remoteObjectProxyWithErrorHandler({ err in
-                cont.resume(throwing: KillError.failed(-1))
-            }) as? HelperProtocol else {
-                cont.resume(throwing: KillError.failed(-1)); return
-            }
-            proxy.terminate(pid: pid, signal: signal.rawValue) { ok, msg in
-                ok ? cont.resume() : cont.resume(throwing: KillError.failed(-1))
-            }
-        }
-    }
-}
-```
-
-- [ ] **Step 2: Update `KillCoordinator.kill`**
-
-```swift
-func kill(_ snapshot: ProcSnapshot, signal: KillSignal) async {
-    let viaHelper = HelperKiller()
-    do {
-        if isOwnUser(snapshot.uid) {
-            do { try await DirectKiller().terminate(pid: snapshot.pid, signal: signal) }
-            catch KillError.permissionDenied { try await viaHelper.terminate(pid: snapshot.pid, signal: signal) }
-        } else {
-            try await viaHelper.terminate(pid: snapshot.pid, signal: signal)
-        }
-        lastError = nil
-    } catch KillError.noSuchProcess {
-        lastError = nil
-    } catch {
-        lastError = "Failed to kill \(snapshot.name) (\(snapshot.pid)): \(error)"
-    }
-}
-```
-
-- [ ] **Step 3: Manual verification (full kill)**
-
-With the helper installed: start a root process, e.g. `sudo sleep 600 &`. In the app, right-click it → Kill (SIGKILL).
-Expected: the root process dies (routed through the helper); no permission error.
-
-- [ ] **Step 4: Build and commit**
-
-Run: `xcodebuild -project ProcessManager.xcodeproj -scheme ProcessManager -destination 'platform=macOS' build`
-Expected: BUILD SUCCEEDED.
-
-```bash
-git add -A && git commit -m "feat: route root/other-user kills through signed helper"
+git add -A
+git commit -m "chore: verify full root kill; remove temporary euid indicator"
 ```
 
 ---
@@ -1404,10 +1274,14 @@ git add -A && git commit -m "feat: route root/other-user kills through signed he
 ## Definition of Done (Slice 1)
 
 - `cd ProcessCore && swift test` — all unit + integration tests green.
-- App launches, shows a live process tree refreshing ~1s, with PID/name/CPU%/memory/user columns.
+- App launches from the Dock as a normal windowed app (no menu-bar item) and,
+  once installed via `scripts/install.sh`, runs with `euid 0`.
+- Live process tree refreshes ~1s with PID/name/CPU%/memory/user columns;
+  restricted (other-user, unreadable) processes show "—" for CPU/memory.
 - Root rows tinted; new processes flash green, exiting processes flash red.
 - Search filters the tree while keeping ancestors of matches.
-- Right-click terminate/kill works for own-user processes directly and for root/other-user processes via the approved helper.
+- Right-click terminate/kill works for **any** process (own-user and root),
+  because the app itself runs as root.
 - Expansion and selection survive refreshes.
 
 ## Spec traceability
@@ -1417,12 +1291,12 @@ git add -A && git commit -m "feat: route root/other-user kills through signed he
 | Enumerate processes (libproc) | 1, 3 |
 | Process tree (parent→children, orphan→root) | 4 |
 | CPU% + memory per process | 3, 5, 9 |
+| Restricted stats shown as "—" | 1, 3, 9 |
 | Color highlighting (root tint, new/dying flash) | 5, 9 |
 | Search / filter keeping ancestors | 10 |
-| Terminate (SIGTERM) / Kill (SIGKILL) | 7, 11, 15 |
-| Own-user direct kill | 7, 11 |
-| Root/other-user kill via helper | 12–15 |
-| Helper validates caller signature | 13 |
+| Terminate (SIGTERM) / Kill (SIGKILL) | 7, 11 |
+| Kill ANY process (app runs as root) | 12, 13 |
+| Whole app runs as root via setuid, Dock-launchable | 12 |
 | Preserve expansion + selection | 6, 9 |
 | Node identity via (pid, startTime) | 2 |
-| Errors surfaced, never silent | 7, 11, 15 |
+| Errors surfaced, never silent | 7, 11 |
