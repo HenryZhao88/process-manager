@@ -19,6 +19,7 @@ struct ContentView: View {
     @State private var query = ""
     @State private var session = MemorySession()
     @State private var showSidebar = false
+    @State private var attachableOnly = false
 
     private var helperReady: Bool { KillCoordinator.helperReady }
 
@@ -42,16 +43,19 @@ struct ContentView: View {
                 .frame(width: 220)
                 .labelsHidden()
                 .onChange(of: store.sortMode) { store.resort() }
+                Toggle("Attachable only", isOn: $attachableOnly)
+                    .toggleStyle(.checkbox)
+                    .help("Show only processes the memory editor can attach to with SIP on (non-hardened, non-Apple binaries)")
                 TextField("Search name or PID", text: $query)
                     .textFieldStyle(.roundedBorder)
-                    .frame(width: 200)
+                    .frame(width: 180)
             }
             .padding(8)
 
             Divider()
 
             HStack(spacing: 0) {
-                ProcessTreeView(store: store, coordinator: coordinator, query: query)
+                ProcessTreeView(store: store, coordinator: coordinator, query: query, attachableOnly: attachableOnly)
 
                 if showSidebar {
                     Divider()

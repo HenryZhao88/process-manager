@@ -27,7 +27,8 @@ public struct LibprocSource: ProcessSource {
                 pid: info.pid, ppid: info.ppid, uid: info.uid, name: name, path: path,
                 cpuNanos: info.cpu_ns, residentBytes: info.resident_bytes,
                 threadCount: info.thread_count, status: info.status, startTime: start,
-                taskInfoValid: info.task_info_ok == 1))
+                taskInfoValid: info.task_info_ok == 1,
+                attachable: info.attachable == 1))
         }
         return result
     }

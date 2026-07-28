@@ -4,6 +4,24 @@
 #include <string.h>
 #include <errno.h>
 
+/* csops and its flags live in the private <sys/codesign.h>; declare what we use. */
+extern int csops(pid_t pid, unsigned int ops, void *useraddr, size_t usersize);
+#define PM_CS_OPS_STATUS      0
+#define PM_CS_PLATFORM_BINARY 0x04000000u  /* Apple platform binary */
+#define PM_CS_RUNTIME         0x00010000u  /* hardened runtime */
+#define PM_CS_GET_TASK_ALLOW  0x00000004u  /* debuggable (get-task-allow) */
+
+/* With SIP on + the root helper, task_for_pid succeeds unless the target is a
+   platform binary or uses the hardened runtime — unless it carries
+   get-task-allow (e.g. a debug build). csops(CS_OPS_STATUS) works for any pid
+   without privileges, so we can determine this cheaply for every process. */
+static uint32_t pm_attachable(pid_t pid) {
+    uint32_t f = 0;
+    if (csops(pid, PM_CS_OPS_STATUS, &f, sizeof(f)) != 0) return 0; /* unknown -> treat as not attachable */
+    if (f & PM_CS_GET_TASK_ALLOW) return 1;
+    return ((f & PM_CS_PLATFORM_BINARY) == 0 && (f & PM_CS_RUNTIME) == 0) ? 1 : 0;
+}
+
 int pm_list_pids(pid_t *buf, int cap) {
     int bytes = proc_listpids(PROC_ALL_PIDS, 0, buf, cap * (int)sizeof(pid_t));
     if (bytes <= 0) return -1;
@@ -33,6 +51,8 @@ int pm_proc_info(pid_t pid, pm_proc_t *out) {
     } else {
         out->task_info_ok = 0; /* another user's process, or it exited: stats unavailable */
     }
+
+    out->attachable = pm_attachable(pid);
 
     char pathbuf[PROC_PIDPATHINFO_MAXSIZE];
     if (proc_pidpath(pid, pathbuf, sizeof(pathbuf)) > 0) {

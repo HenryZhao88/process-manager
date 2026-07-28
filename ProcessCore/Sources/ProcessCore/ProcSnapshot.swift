@@ -18,14 +18,18 @@ public struct ProcSnapshot: Sendable, Equatable {
     public let status: UInt32
     public let startTime: TimeInterval
     public let taskInfoValid: Bool
+    /// True if the memory editor can attach to this process with SIP on (not a
+    /// platform/hardened binary, or has get-task-allow).
+    public let attachable: Bool
 
     public init(pid: Int32, ppid: Int32, uid: UInt32, name: String, path: String,
                 cpuNanos: UInt64, residentBytes: UInt64, threadCount: UInt32,
-                status: UInt32, startTime: TimeInterval, taskInfoValid: Bool = true) {
+                status: UInt32, startTime: TimeInterval, taskInfoValid: Bool = true,
+                attachable: Bool = true) {
         self.pid = pid; self.ppid = ppid; self.uid = uid; self.name = name
         self.path = path; self.cpuNanos = cpuNanos; self.residentBytes = residentBytes
         self.threadCount = threadCount; self.status = status; self.startTime = startTime
-        self.taskInfoValid = taskInfoValid
+        self.taskInfoValid = taskInfoValid; self.attachable = attachable
     }
 
     public var id: ProcID { ProcID(pid: pid, startTime: startTime) }

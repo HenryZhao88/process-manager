@@ -8,9 +8,11 @@ struct ProcessTreeView: View {
     let store: ProcessStore
     let coordinator: KillCoordinator
     let query: String
+    var attachableOnly: Bool = false
 
     private var visibleTree: [ProcNode] {
-        filterTree(store.tree, query: query)
+        let base = attachableOnly ? filterNodes(store.tree) { $0.attachable } : store.tree
+        return filterTree(base, query: query)
     }
 
     var body: some View {
