@@ -44,6 +44,12 @@ struct ProcessRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
+            Circle()
+                .fill(snap.attachable ? Color.green : Color.secondary.opacity(0.25))
+                .frame(width: 7, height: 7)
+                .help(snap.attachable
+                      ? "Attachable — the memory editor can attach (SIP on)"
+                      : "Not attachable — hardened/Apple binary; needs SIP off")
             Text("\(snap.pid)")
                 .frame(width: 64, alignment: .trailing)
                 .foregroundStyle(.secondary)
