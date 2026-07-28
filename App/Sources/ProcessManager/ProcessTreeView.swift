@@ -1,5 +1,6 @@
 import SwiftUI
 import Foundation
+import AppKit
 import ProcessCore
 
 /// Live, color-coded process tree with per-process columns and a right-click
@@ -66,6 +67,17 @@ struct ProcessRow: View {
         }
         .listRowBackground(rowColor)
         .contextMenu {
+            Button("Open File Location") {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: snap.path)])
+            }
+            .disabled(snap.path.isEmpty)
+            if !snap.path.isEmpty {
+                Button("Copy Path") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(snap.path, forType: .string)
+                }
+            }
+            Divider()
             Button("Terminate (SIGTERM)") {
                 Task { await coordinator.kill(snap, signal: .term) }
             }
