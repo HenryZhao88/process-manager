@@ -55,7 +55,15 @@ struct ContentView: View {
             Divider()
 
             HStack(spacing: 0) {
-                ProcessTreeView(store: store, coordinator: coordinator, query: query, attachableOnly: attachableOnly)
+                VStack(spacing: 0) {
+                    ProcessTreeView(store: store, coordinator: coordinator, query: query, attachableOnly: attachableOnly)
+                    if let sel = store.selected, let node = store.node(for: sel) {
+                        Divider()
+                        ProcessDetailPanel(node: node, store: store, coordinator: coordinator,
+                                           session: session, showSidebar: $showSidebar)
+                            .frame(height: 210)
+                    }
+                }
 
                 if showSidebar {
                     Divider()

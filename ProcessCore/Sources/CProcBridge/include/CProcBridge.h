@@ -15,6 +15,7 @@ typedef struct {
     uint32_t thread_count;
     uint32_t task_info_ok;   /* 1 if cpu/memory/threads are valid; 0 if PROC_PIDTASKINFO was denied (e.g. EPERM on another user's process) */
     uint32_t attachable;     /* 1 if task_for_pid can attach with SIP on + root helper (not platform/hardened, or get-task-allow); 0 otherwise */
+    uint32_t cs_flags;       /* raw code-signing status flags (csops CS_OPS_STATUS); 0 if unreadable */
     char    name[256];
     char    path[1024];
 } pm_proc_t;

@@ -15,9 +15,15 @@ extern int csops(pid_t pid, unsigned int ops, void *useraddr, size_t usersize);
    platform binary or uses the hardened runtime — unless it carries
    get-task-allow (e.g. a debug build). csops(CS_OPS_STATUS) works for any pid
    without privileges, so we can determine this cheaply for every process. */
-static uint32_t pm_attachable(pid_t pid) {
+/* Reads the code-signing status flags for a pid (0 if unreadable) and computes
+   whether task_for_pid can attach. */
+static uint32_t pm_cs_flags(pid_t pid) {
     uint32_t f = 0;
-    if (csops(pid, PM_CS_OPS_STATUS, &f, sizeof(f)) != 0) return 0; /* unknown -> treat as not attachable */
+    if (csops(pid, PM_CS_OPS_STATUS, &f, sizeof(f)) != 0) return 0;
+    return f;
+}
+static uint32_t pm_attachable_from_flags(uint32_t f) {
+    if (f == 0) return 0; /* couldn't read -> treat as not attachable */
     if (f & PM_CS_GET_TASK_ALLOW) return 1;
     return ((f & PM_CS_PLATFORM_BINARY) == 0 && (f & PM_CS_RUNTIME) == 0) ? 1 : 0;
 }
@@ -52,7 +58,8 @@ int pm_proc_info(pid_t pid, pm_proc_t *out) {
         out->task_info_ok = 0; /* another user's process, or it exited: stats unavailable */
     }
 
-    out->attachable = pm_attachable(pid);
+    out->cs_flags = pm_cs_flags(pid);
+    out->attachable = pm_attachable_from_flags(out->cs_flags);
 
     char pathbuf[PROC_PIDPATHINFO_MAXSIZE];
     if (proc_pidpath(pid, pathbuf, sizeof(pathbuf)) > 0) {

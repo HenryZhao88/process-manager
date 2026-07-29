@@ -28,7 +28,8 @@ public struct LibprocSource: ProcessSource {
                 cpuNanos: info.cpu_ns, residentBytes: info.resident_bytes,
                 threadCount: info.thread_count, status: info.status, startTime: start,
                 taskInfoValid: info.task_info_ok == 1,
-                attachable: info.attachable == 1))
+                attachable: info.attachable == 1,
+                codeSignFlags: info.cs_flags))
         }
         return result
     }

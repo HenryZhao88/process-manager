@@ -21,15 +21,19 @@ public struct ProcSnapshot: Sendable, Equatable {
     /// True if the memory editor can attach to this process with SIP on (not a
     /// platform/hardened binary, or has get-task-allow).
     public let attachable: Bool
+    /// Raw code-signing status flags (0 if unreadable); used to explain the
+    /// attachability reason.
+    public let codeSignFlags: UInt32
 
     public init(pid: Int32, ppid: Int32, uid: UInt32, name: String, path: String,
                 cpuNanos: UInt64, residentBytes: UInt64, threadCount: UInt32,
                 status: UInt32, startTime: TimeInterval, taskInfoValid: Bool = true,
-                attachable: Bool = true) {
+                attachable: Bool = true, codeSignFlags: UInt32 = 0) {
         self.pid = pid; self.ppid = ppid; self.uid = uid; self.name = name
         self.path = path; self.cpuNanos = cpuNanos; self.residentBytes = residentBytes
         self.threadCount = threadCount; self.status = status; self.startTime = startTime
         self.taskInfoValid = taskInfoValid; self.attachable = attachable
+        self.codeSignFlags = codeSignFlags
     }
 
     public var id: ProcID { ProcID(pid: pid, startTime: startTime) }

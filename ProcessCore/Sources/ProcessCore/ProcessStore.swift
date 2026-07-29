@@ -36,4 +36,17 @@ public final class ProcessStore {
 
     public func cpuPercent(for id: ProcID) -> Double { diffByID[id]?.cpuPercent ?? 0 }
     public func state(for id: ProcID) -> ProcState { diffByID[id]?.state ?? .steady }
+
+    /// Find the node with the given identity anywhere in the current tree.
+    public func node(for id: ProcID) -> ProcNode? { firstNode { $0.snapshot.id == id } }
+    /// Find the first node whose process id matches (used for parent lookup).
+    public func node(pid: Int32) -> ProcNode? { firstNode { $0.snapshot.pid == pid } }
+
+    private func firstNode(_ match: (ProcNode) -> Bool) -> ProcNode? {
+        func search(_ nodes: [ProcNode]) -> ProcNode? {
+            for n in nodes { if match(n) { return n }; if let f = search(n.children) { return f } }
+            return nil
+        }
+        return search(tree)
+    }
 }
