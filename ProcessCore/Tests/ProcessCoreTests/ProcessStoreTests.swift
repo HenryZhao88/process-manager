@@ -31,6 +31,19 @@ final class ProcessStoreTests: XCTestCase {
         XCTAssertEqual(store.state(for: ProcID(pid: 10, startTime: 0)), .steady)
     }
 
+    func testApplyNormalizesCPUAcrossProcessors() {
+        let store = ProcessStore()
+        store.apply(
+            previous: [s(10, 1, cpu: 0)],
+            current: [s(10, 1, cpu: 1_000_000_000)],
+            interval: 1,
+            processorCount: 10
+        )
+
+        XCTAssertEqual(store.cpuPercent(for: ProcID(pid: 10, startTime: 0)),
+                       10, accuracy: 0.01)
+    }
+
     func testDyingNodeRetainedOneCycleThenDropped() {
         let store = ProcessStore()
         store.apply(previous: nil, current: [s(1, 0), s(10, 1)], interval: 1)

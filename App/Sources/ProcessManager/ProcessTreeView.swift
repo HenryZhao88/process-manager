@@ -17,16 +17,54 @@ struct ProcessTreeView: View {
     }
 
     var body: some View {
-        List(visibleTree, children: \.childrenOrNil,
-             selection: Binding(get: { store.selected }, set: { store.selected = $0 })) { node in
-            ProcessRow(node: node,
-                       cpu: store.cpuPercent(for: node.id),
-                       state: store.state(for: node.id),
-                       coordinator: coordinator)
+        ScrollViewReader { proxy in
+            List(visibleTree, children: \.childrenOrNil,
+                 selection: Binding(get: { store.selected }, set: { store.selected = $0 })) { node in
+                ProcessRow(node: node,
+                           cpu: store.cpuPercent(for: node.id),
+                           state: store.state(for: node.id),
+                           coordinator: coordinator)
+                    .id(node.id)
+            }
+            .listStyle(.inset)
+            .font(.system(.body, design: .monospaced))
+            .onKeyPress(characters: .letters, phases: .down) { press in
+                guard store.selected != nil,
+                      press.modifiers.isDisjoint(with: [.command, .control, .option]),
+                      let match = firstProcessID(startingWith: press.characters,
+                                                 in: visibleTree)
+                else { return .ignored }
+
+                store.selected = match
+                withAnimation {
+                    proxy.scrollTo(match, anchor: .center)
+                }
+                return .handled
+            }
         }
-        .listStyle(.inset)
-        .font(.system(.body, design: .monospaced))
     }
+}
+
+/// Returns the first main-list process whose name starts with `characters`,
+/// ignoring case and diacritics. The process tree normally has launchd as its
+/// sole root, so its direct children are the main rows; deeper descendants are
+/// subprocesses that users can reach by expanding a row or using search.
+func firstProcessID(startingWith characters: String, in nodes: [ProcNode]) -> ProcID? {
+    guard !characters.isEmpty else { return nil }
+
+    func matches(_ node: ProcNode) -> Bool {
+        node.snapshot.name.range(of: characters,
+                                 options: [.anchored, .caseInsensitive, .diacriticInsensitive]) != nil
+    }
+
+    for root in nodes {
+        if matches(root) { return root.id }
+        if root.snapshot.pid == 1,
+           let match = root.children.first(where: matches) {
+            return match.id
+        }
+    }
+    return nil
 }
 
 private extension ProcNode {

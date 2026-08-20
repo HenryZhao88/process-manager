@@ -14,6 +14,7 @@ struct ProcessManagerApp: App {
 
 struct ContentView: View {
     @State private var store = ProcessStore()
+    @State private var systemMetrics = SystemMetricsStore()
     @State private var coordinator = KillCoordinator()
     @State private var loop: SamplerLoop?
     @State private var query = ""
@@ -52,6 +53,8 @@ struct ContentView: View {
             }
             .padding(8)
 
+            SystemResourceTabs(metrics: systemMetrics)
+
             Divider()
 
             HStack(spacing: 0) {
@@ -78,7 +81,7 @@ struct ContentView: View {
             .keyboardShortcut("m", modifiers: .command)
         }
         .onAppear {
-            let l = SamplerLoop(store: store, source: LibprocSource())
+            let l = SamplerLoop(store: store, source: LibprocSource(), metricsStore: systemMetrics)
             l.start()
             loop = l
         }

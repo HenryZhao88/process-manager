@@ -15,14 +15,20 @@ final class DiffEngineTests: XCTestCase {
         let d = diff(old: [s(10, cpu: 0)], new: [], interval: 1)
         XCTAssertEqual(d[ProcID(pid: 10, startTime: 0)]?.state, .dying)
     }
-    func testCpuPercentFullCore() {
-        // 1e9 ns of cpu over 1s == 100%.
-        let d = diff(old: [s(10, cpu: 0)], new: [s(10, cpu: 1_000_000_000)], interval: 1)
-        XCTAssertEqual(d[ProcID(pid: 10, startTime: 0)]!.cpuPercent, 100, accuracy: 0.01)
+    func testSingleFullCoreIsNormalizedAcrossMachine() {
+        let d = diff(old: [s(10, cpu: 0)], new: [s(10, cpu: 1_000_000_000)],
+                     interval: 1, processorCount: 10)
+        XCTAssertEqual(d[ProcID(pid: 10, startTime: 0)]!.cpuPercent, 10, accuracy: 0.01)
     }
-    func testCpuMultiCoreOver100() {
-        let d = diff(old: [s(10, cpu: 0)], new: [s(10, cpu: 2_000_000_000)], interval: 1)
-        XCTAssertEqual(d[ProcID(pid: 10, startTime: 0)]!.cpuPercent, 200, accuracy: 0.01)
+    func testMultipleCoresRemainOnWholeMachineScale() {
+        let d = diff(old: [s(10, cpu: 0)], new: [s(10, cpu: 2_000_000_000)],
+                     interval: 1, processorCount: 10)
+        XCTAssertEqual(d[ProcID(pid: 10, startTime: 0)]!.cpuPercent, 20, accuracy: 0.01)
+    }
+    func testCpuIsCappedAtOneHundredPercent() {
+        let d = diff(old: [s(10, cpu: 0)], new: [s(10, cpu: 12_000_000_000)],
+                     interval: 1, processorCount: 10)
+        XCTAssertEqual(d[ProcID(pid: 10, startTime: 0)]!.cpuPercent, 100, accuracy: 0.01)
     }
     func testZeroIntervalGivesZeroCpu() {
         let d = diff(old: [s(10, cpu: 0)], new: [s(10, cpu: 5)], interval: 0)

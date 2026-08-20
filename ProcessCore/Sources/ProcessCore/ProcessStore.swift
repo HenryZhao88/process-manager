@@ -12,11 +12,13 @@ public final class ProcessStore {
 
     public init() {}
 
-    public func apply(previous: [ProcSnapshot]?, current: [ProcSnapshot], interval: TimeInterval) {
+    public func apply(previous: [ProcSnapshot]?, current: [ProcSnapshot], interval: TimeInterval,
+                      processorCount: Int = 1) {
         // First sample (previous == nil): baseline == current so nothing
         // falsely flashes .new (or .dying) on launch.
         let baseline = previous ?? current
-        diffByID = diff(old: baseline, new: current, interval: interval)
+        diffByID = diff(old: baseline, new: current, interval: interval,
+                        processorCount: processorCount)
         // Keep just-exited processes in the tree for ONE refresh so the UI can
         // flash them red (.dying); they drop on the next cycle.
         let currentIDs = Set(current.map(\.id))

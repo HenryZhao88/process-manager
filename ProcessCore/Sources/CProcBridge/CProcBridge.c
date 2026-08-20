@@ -1,5 +1,7 @@
 #include "CProcBridge.h"
 #include <libproc.h>
+#include <mach/mach_time.h>
+#include <pthread.h>
 #include <sys/proc_info.h>
 #include <string.h>
 #include <errno.h>
@@ -10,6 +12,27 @@ extern int csops(pid_t pid, unsigned int ops, void *useraddr, size_t usersize);
 #define PM_CS_PLATFORM_BINARY 0x04000000u  /* Apple platform binary */
 #define PM_CS_RUNTIME         0x00010000u  /* hardened runtime */
 #define PM_CS_GET_TASK_ALLOW  0x00000004u  /* debuggable (get-task-allow) */
+
+static mach_timebase_info_data_t pm_timebase;
+static pthread_once_t pm_timebase_once = PTHREAD_ONCE_INIT;
+
+static void pm_init_timebase(void) {
+    mach_timebase_info(&pm_timebase);
+}
+
+/* proc_taskinfo CPU totals use Mach absolute-time ticks. Convert at the bridge
+   boundary so the exported cpu_ns field honors its nanosecond contract. */
+static uint64_t pm_ticks_to_nanos(uint64_t ticks) {
+    pthread_once(&pm_timebase_once, pm_init_timebase);
+    if (pm_timebase.denom == 0) return ticks;
+
+    /* Split the calculation so long-lived processes do not overflow during
+       ticks * numer before the division. */
+    uint64_t whole = ticks / pm_timebase.denom;
+    uint64_t remainder = ticks % pm_timebase.denom;
+    return whole * pm_timebase.numer
+         + (remainder * pm_timebase.numer) / pm_timebase.denom;
+}
 
 /* With SIP on + the root helper, task_for_pid succeeds unless the target is a
    platform binary or uses the hardened runtime — unless it carries
@@ -50,7 +73,7 @@ int pm_proc_info(pid_t pid, pm_proc_t *out) {
 
     struct proc_taskinfo task;
     if (proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &task, PROC_PIDTASKINFO_SIZE) == PROC_PIDTASKINFO_SIZE) {
-        out->cpu_ns = task.pti_total_user + task.pti_total_system;
+        out->cpu_ns = pm_ticks_to_nanos(task.pti_total_user + task.pti_total_system);
         out->resident_bytes = task.pti_resident_size;
         out->thread_count = task.pti_threadnum;
         out->task_info_ok = 1;
